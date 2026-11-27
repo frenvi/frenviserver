@@ -30,11 +30,9 @@ const ShiftSchema = new mongoose.Schema(
     lng: { type: Number, default: 78.4071 },
     pay: { type: Number, required: true, min: 50 },
     durationHours: { type: Number, default: 6, min: 1, max: 16 },
-<<<<<<< HEAD
     /** How many people the poster needs for this boon (1–3). */
     workersNeeded: { type: Number, default: 1, min: 1, max: 3 },
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
     startTime: { type: String, required: true },
     endTime: { type: String, required: true },
     date: { type: String, default: 'Today' },
@@ -49,13 +47,10 @@ const ShiftSchema = new mongoose.Schema(
     rating: { type: String, default: 'New ★' },
     verifiedOnly: { type: Boolean, default: true },
     minScoreRequired: { type: Number, default: 30 },
-<<<<<<< HEAD
     /** Poster boost from Responses — ranks higher + re-notifies matching doers */
     boosted: { type: Boolean, default: false, index: true },
     boostedAt: { type: Date, default: null },
     urgent: { type: Boolean, default: false },
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
     status: {
       type: String,
       enum: [
@@ -75,7 +70,6 @@ const ShiftSchema = new mongoose.Schema(
     /** When status is SCHEDULED — auto-promotes to LIVE at this time */
     scheduledAt: { type: Date, default: null, index: true },
     active: { type: Boolean, default: false, index: true },
-<<<<<<< HEAD
     /** First acceptor (legacy single-slot field). Prefer acceptedWorkers for multi-slot. */
     acceptedBy: { type: String, default: null },
     acceptedByName: { type: String, default: '' },
@@ -91,11 +85,7 @@ const ShiftSchema = new mongoose.Schema(
       ],
       default: []
     },
-=======
-    acceptedBy: { type: String, default: null },
-    acceptedByName: { type: String, default: '' },
-    acceptedAt: { type: Date, default: null },
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
     reviewedAt: { type: Date, default: null },
     reviewedBy: { type: String, default: '' },
     rejectReason: { type: String, default: '' },
@@ -103,7 +93,6 @@ const ShiftSchema = new mongoose.Schema(
     adminFeedback: { type: String, default: '', maxlength: 1000 },
     feedbackAt: { type: Date, default: null },
     /**
-<<<<<<< HEAD
      * Work lifecycle:
      * START — doer arrives → OTP to doer → poster enters → IN_PROGRESS
      * END   — doer requests checkout → OTP to poster → doer enters → COMPLETED
@@ -111,14 +100,7 @@ const ShiftSchema = new mongoose.Schema(
     workStatus: {
       type: String,
       enum: ['NONE', 'AWAITING_START', 'IN_PROGRESS', 'COMPLETION_PENDING', 'COMPLETED'],
-=======
-     * Geofenced start-work flow:
-     * doer arrives on-site → OTP shown to doer → poster enters OTP to start.
-     */
-    workStatus: {
-      type: String,
-      enum: ['NONE', 'AWAITING_START', 'IN_PROGRESS', 'COMPLETED'],
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
       default: 'NONE',
       index: true
     },
@@ -127,7 +109,6 @@ const ShiftSchema = new mongoose.Schema(
     doerArriveLng: { type: Number, default: null },
     startOtp: { type: String, default: '' },
     startOtpExpires: { type: Date, default: null },
-<<<<<<< HEAD
     workStartedAt: { type: Date, default: null },
     /** End / checkout OTP (HMAC hash stored; plain code only for poster while pending) */
     endOtpHash: { type: String, default: '' },
@@ -150,9 +131,7 @@ const ShiftSchema = new mongoose.Schema(
       default: ''
     },
     paymentConfirmedAt: { type: Date, default: null }
-=======
-    workStartedAt: { type: Date, default: null }
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
   },
   { timestamps: true }
 );

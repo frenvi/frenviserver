@@ -52,15 +52,13 @@ function publicUser(user) {
     verified: !!u.verified,
     assessmentStatus: u.assessmentStatus || 'NEW',
     skillEvaluation: u.skillEvaluation || {},
-<<<<<<< HEAD
     assessedDesignationIds: Array.isArray(u.assessedDesignationIds)
       ? u.assessedDesignationIds
       : [],
     assessedDesignationTitles: Array.isArray(u.assessedDesignationTitles)
       ? u.assessedDesignationTitles
       : [],
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
     kycStatus: u.kycStatus || 'NEW',
     kycVerified: u.kycStatus === 'VERIFIED',
     aadhaarLast4: u.aadhaarLast4 || '',
@@ -71,11 +69,9 @@ function publicUser(user) {
     isAdult: normalizeAdultFlag(u),
     kycRejectedReason: u.kycRejectedReason || '',
     underage: isConfirmedUnderage(u),
-<<<<<<< HEAD
     kycGender: u.kycGender || '',
     gender: u.kycGender || '',
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
     kycVerifiedAt: u.kycVerifiedAt || null,
     upiId: u.upiId || '',
     city: u.city || 'Hyderabad',
@@ -661,10 +657,8 @@ const userDataController = {
           body: n.body,
           type: n.type,
           unread: !!n.unread,
-<<<<<<< HEAD
           meta: n.meta || {},
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
           createdAt: n.createdAt
         }));
       return res.json({ success: true, data: list });
@@ -674,7 +668,6 @@ const userDataController = {
     }
   },
 
-<<<<<<< HEAD
   async markNotificationRead(req, res) {
     try {
       const phone = resolvePhone(req);
@@ -707,8 +700,7 @@ const userDataController = {
     }
   },
 
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
   async clearNotifications(req, res) {
     try {
       const phone = resolvePhone(req);
@@ -742,11 +734,8 @@ const userDataController = {
       else if (tab === 'past') query.status = 'FILLED';
       else query.status = { $in: ['FILLED', 'LIVE', 'SCHEDULED'] };
 
-<<<<<<< HEAD
       // upcoming = accepted + not completed (FILLED = slots taken, not "work done")
-=======
-      // upcoming = accepted but treat FILLED as past; LIVE/SCHEDULED/FILLED accepted recently as upcoming if not past tab
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
       if (tab === 'upcoming') {
         query = {
           acceptedBy: phone,
@@ -756,7 +745,6 @@ const userDataController = {
 
       let shifts = await Shift.find(query).sort({ acceptedAt: -1, createdAt: -1 }).limit(50).lean();
       if (tab === 'upcoming') {
-<<<<<<< HEAD
         // FILLED only means slots are taken — work may not have started.
         // Keep every non-completed accepted shift so check-in / checkout stay reachable
         // even when `date` is a calendar label (e.g. "Fri, Nov 27, 2026"), not "Today".
@@ -769,13 +757,7 @@ const userDataController = {
           workStatus: 'COMPLETED'
         })
           .sort({ completedAt: -1, acceptedAt: -1 })
-=======
-        shifts = shifts.filter((s) => s.status !== 'FILLED' || s.date === 'Today' || s.date === 'Tomorrow');
-      }
-      if (tab === 'past') {
-        shifts = await Shift.find({ acceptedBy: phone, status: 'FILLED' })
-          .sort({ acceptedAt: -1 })
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
           .limit(50)
           .lean();
       }
@@ -783,7 +765,6 @@ const userDataController = {
       return res.json({
         success: true,
         data: shifts.map((s) => {
-<<<<<<< HEAD
           const {
             startOtp,
             endOtpHash,
@@ -791,15 +772,12 @@ const userDataController = {
             ...safe
           } = s;
           const workStatus = s.workStatus || 'NONE';
-=======
-          const { startOtp, ...safe } = s;
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
           return {
             ...safe,
             id: String(s._id),
             photo: s.outletPhoto || s.logoUrl || '',
             logoUrl: s.logoUrl || s.outletPhoto || '',
-<<<<<<< HEAD
             workStatus,
             doerArrivedAt: s.doerArrivedAt || null,
             workStartedAt: s.workStartedAt || null,
@@ -818,17 +796,6 @@ const userDataController = {
             canSelectPayment:
               workStatus === 'COMPLETED' && (s.paymentStatus || 'NONE') !== 'CONFIRMED',
             endOtpExpires: workStatus === 'COMPLETION_PENDING' ? s.endOtpExpires : null
-=======
-            workStatus: s.workStatus || 'NONE',
-            doerArrivedAt: s.doerArrivedAt || null,
-            workStartedAt: s.workStartedAt || null,
-            // OTP only returned from /arrive after geofence — never list it here
-            canCheckIn:
-              !!s.acceptedBy &&
-              s.workStatus !== 'IN_PROGRESS' &&
-              s.workStatus !== 'COMPLETED' &&
-              ['LIVE', 'SCHEDULED', 'FILLED'].includes(s.status)
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
           };
         })
       });

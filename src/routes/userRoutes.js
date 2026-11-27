@@ -15,10 +15,7 @@ router.post('/wallet/topup', requireAuth, userDataController.topUpWallet);
 router.post('/wallet/topup/confirm', requireAuth, userDataController.confirmTopUp);
 router.post('/wallet/topup/sync', requireAuth, userDataController.syncTopUps);
 router.get('/notifications', requireAuth, userDataController.getNotifications);
-<<<<<<< HEAD
 router.post('/notifications/:id/read', requireAuth, userDataController.markNotificationRead);
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 router.post('/notifications/clear', requireAuth, userDataController.clearNotifications);
 router.get('/my-shifts', requireAuth, userDataController.getMyAcceptedShifts);
 

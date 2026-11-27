@@ -16,19 +16,13 @@ router.post('/admin/:id/feedback', shiftController.sendBoonFeedback);
 // Account-bound shift actions
 router.get('/mine', requireAuth, shiftController.getMyShifts);
 router.put('/:id', requireAuth, shiftController.updateMyShift);
-<<<<<<< HEAD
 router.post('/:id/boost', requireAuth, shiftController.boostShift);
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 router.post('/', requireAuth, shiftController.createShift);
 router.post('/accept', requireAuth, shiftController.acceptShift);
 router.post('/:id/arrive', requireAuth, shiftController.arriveAtShift);
 router.post('/:id/confirm-start', requireAuth, shiftController.confirmStart);
-<<<<<<< HEAD
 router.post('/:id/request-checkout', requireAuth, shiftController.requestCheckout);
 router.post('/:id/verify-end-otp', requireAuth, shiftController.verifyEndOtp);
 router.post('/:id/confirm-payment', requireAuth, shiftController.confirmPayment);
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 
 module.exports = router;

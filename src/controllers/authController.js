@@ -47,7 +47,6 @@ function toStaffPayload(user) {
 }
 
 const authController = {
-<<<<<<< HEAD
   /**
    * Check whether a phone already has an account (no OTP sent).
    * Used so the app can ask for name only on first signup.
@@ -96,8 +95,6 @@ const authController = {
     }
   },
 
-=======
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   // 1. Send OTP (via smslogin.co DLT when configured)
   async sendOtp(req, res) {
     try {
@@ -188,11 +185,7 @@ const authController = {
         if (!user) {
           user = await User.create({
             phone,
-<<<<<<< HEAD
             name: (name && String(name).trim()) || 'Worker',
-=======
-            name: name || 'Worker',
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
             role: 'worker',
             assessmentStatus: 'NEW',
             city: 'Hyderabad',
@@ -207,7 +200,6 @@ const authController = {
               }
             ]
           });
-<<<<<<< HEAD
         } else {
           // Existing account: keep their name. Only fill if missing / placeholder.
           const incoming = name ? String(name).trim() : '';
@@ -217,11 +209,6 @@ const authController = {
             user.name = incoming;
             await user.save();
           }
-=======
-        } else if (name && user.name !== name) {
-          user.name = name;
-          await user.save();
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         }
       } catch (dbErr) {
         // Use resilient in-memory fallback if MongoDB is offline

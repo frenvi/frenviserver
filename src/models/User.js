@@ -91,7 +91,6 @@ const UserSchema = new mongoose.Schema({
     skillBadge: { type: String, default: '' },
     evaluatedBy: { type: String, default: '' },
     evaluatedAt: { type: Date, default: null },
-<<<<<<< HEAD
     feedback: { type: String, default: '' },
     /** Primary designation from the passed assessment (e.g. cleaning role) */
     designationId: { type: String, default: '' },
@@ -103,10 +102,7 @@ const UserSchema = new mongoose.Schema({
    */
   assessedDesignationIds: { type: [String], default: [], index: true },
   assessedDesignationTitles: { type: [String], default: [] },
-=======
-    feedback: { type: String, default: '' }
-  },
->>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
+
   verified: {
     type: Boolean,
     default: false
