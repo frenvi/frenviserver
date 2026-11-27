@@ -137,6 +137,7 @@ const evaluationController = {
         if (targetUser) {
           targetUser.assessmentStatus = 'COMPLETED';
           targetUser.verified = passed;
+<<<<<<< HEAD
           const desigIds =
             targetAssessment && Array.isArray(targetAssessment.designationIds) && targetAssessment.designationIds.length
               ? targetAssessment.designationIds.map(String)
@@ -149,12 +150,15 @@ const evaluationController = {
               : targetAssessment && targetAssessment.designationTitle
                 ? [String(targetAssessment.designationTitle)]
                 : [];
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
           targetUser.skillEvaluation = {
             score: totalScore,
             grade,
             skillBadge,
             evaluatedBy: assessorName || 'Priya Sharma',
             evaluatedAt: new Date(),
+<<<<<<< HEAD
             feedback: evaluationRecord.feedback,
             designationId: desigIds[0] || '',
             designationTitle: desigTitles[0] || ''
@@ -163,6 +167,10 @@ const evaluationController = {
             targetUser.assessedDesignationIds = [...new Set(desigIds.filter(Boolean))];
             targetUser.assessedDesignationTitles = [...new Set(desigTitles.filter(Boolean))];
           }
+=======
+            feedback: evaluationRecord.feedback
+          };
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
           await targetUser.save();
         }
 

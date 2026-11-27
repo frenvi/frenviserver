@@ -1,4 +1,7 @@
+<<<<<<< HEAD
 const crypto = require('crypto');
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 const Shift = require('../models/Shift');
 const User = require('../models/User');
 const { isConnected } = require('../config/db');
@@ -12,6 +15,7 @@ const {
 } = require('../services/cloudinaryMedia');
 const { sendBoonAccepted } = require('../services/smsService');
 
+<<<<<<< HEAD
 const END_OTP_TTL_MS = Math.max(
   5 * 60 * 1000,
   Math.min(10 * 60 * 1000, Number(process.env.END_OTP_TTL_MS) || 8 * 60 * 1000)
@@ -37,6 +41,8 @@ function isAssignedWorker(shift, phone) {
   return workers.some((w) => normalizePhone(w.phone) === p);
 }
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 const SEED_SHIFTS = [
   {
     brand: 'Burger King',
@@ -105,6 +111,7 @@ function industryToLegacyCategory(industryId) {
   return map[industryId] || 'dining';
 }
 
+<<<<<<< HEAD
 /** DigiLocker gender → 'male' | 'female' | '' */
 function normalizeGender(raw) {
   const g = String(raw || '')
@@ -172,6 +179,8 @@ function genderWindowMessage(gender) {
   return 'This shift is outside your allowed work hours';
 }
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }
@@ -193,6 +202,7 @@ function startOtpRadiusM() {
   return Number.isFinite(n) && n > 30 ? n : 200;
 }
 
+<<<<<<< HEAD
 function pushUserNotification(user, notif) {
   if (!user) return;
   user.notifications = user.notifications || [];
@@ -374,6 +384,15 @@ async function promoteScheduledShifts() {
       await notifyPosterBoonLive(shift);
       await notifyMatchingDoers(shift);
     }
+=======
+async function promoteScheduledShifts() {
+  try {
+    if (!isConnected()) return;
+    await Shift.updateMany(
+      { status: 'SCHEDULED', scheduledAt: { $lte: new Date() } },
+      { $set: { status: 'LIVE', active: true } }
+    );
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   } catch (e) { /* ignore */ }
 }
 
@@ -413,6 +432,7 @@ const shiftController = {
     try {
       await promoteScheduledShifts();
       const { category, industryId, designationId, phone, status } = req.query;
+<<<<<<< HEAD
       // matchMine=1 (default when assessed) → only jobs for assessed designations
       const matchMineRaw = String(req.query.matchMine || '').toLowerCase();
 
@@ -423,6 +443,11 @@ const shiftController = {
       let workerLat = null;
       let workerLng = null;
       let workRadiusKm = 6;
+=======
+
+      let workerScore = 0;
+      let isVerified = false;
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 
       if (phone) {
         try {
@@ -430,6 +455,7 @@ const shiftController = {
           if (user) {
             isVerified = user.verified || false;
             workerScore = (user.skillEvaluation && user.skillEvaluation.score) || 0;
+<<<<<<< HEAD
             workerGender = normalizeGender(user.kycGender);
             assessedDesignationIds = await ensureAssessedDesignations(user);
             if (Number.isFinite(Number(user.lat)) && Number.isFinite(Number(user.lng))) {
@@ -437,10 +463,13 @@ const shiftController = {
               workerLng = Number(user.lng);
             }
             workRadiusKm = Math.max(1, Math.min(50, Number(user.workRadiusKm) || 6));
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
           }
         } catch (e) { /* ignore */ }
       }
 
+<<<<<<< HEAD
       // Optional override from client GPS (home map) when profile pin is stale
       const qLat = Number(req.query.lat);
       const qLng = Number(req.query.lng);
@@ -463,11 +492,14 @@ const shiftController = {
         Number.isFinite(workerLat) &&
         Number.isFinite(workerLng);
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       let shifts = [];
       try {
         const query = { active: true, status: status || 'LIVE' };
         if (industryId) query.industryId = industryId;
         if (designationId) query.designationId = designationId;
+<<<<<<< HEAD
         else if (filterToAssessed) query.designationId = { $in: assessedDesignationIds };
         if (category && category !== 'all') query.category = category;
 
@@ -475,11 +507,17 @@ const shiftController = {
         shifts = await Shift.find(query)
           .sort({ boosted: -1, boostedAt: -1, urgent: -1, createdAt: -1, pay: -1 })
           .limit(100);
+=======
+        if (category && category !== 'all') query.category = category;
+
+        shifts = await Shift.find(query).sort({ createdAt: -1, pay: -1 }).limit(100);
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       } catch (dbErr) {
         console.warn('getShifts DB error:', dbErr && dbErr.message);
         shifts = [];
       }
 
+<<<<<<< HEAD
       if (workerGender) {
         shifts = shifts.filter((shift) => {
           const s = shift.toObject ? shift.toObject() : shift;
@@ -515,6 +553,12 @@ const shiftController = {
         }
         const eligible = isVerified
           ? workerScore >= (s.minScoreRequired || 30) && matchesAssessment
+=======
+      const enriched = shifts.map((shift) => {
+        const s = shift.toObject ? shift.toObject() : { ...shift };
+        const eligible = isVerified
+          ? workerScore >= (s.minScoreRequired || 30)
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
           : !s.verifiedOnly;
         const photo = resolveShiftImage(s);
         const logoUrl = deliveryUrl(
@@ -530,6 +574,7 @@ const shiftController = {
           outletPhoto: s.outletPhoto && String(s.outletPhoto).startsWith('data:')
             ? photo
             : (s.outletPhoto || ''),
+<<<<<<< HEAD
           boosted: !!s.boosted,
           urgent: !!(s.urgent || s.boosted),
           matchesAssessment,
@@ -543,12 +588,21 @@ const shiftController = {
               : (isVerified
                 ? `Requires Assessment score of ${s.minScoreRequired}+ (Your score: ${workerScore})`
                 : 'Requires FRENVI Skill Verification'))
+=======
+          eligible,
+          lockedReason: eligible
+            ? null
+            : (isVerified
+              ? `Requires Assessment score of ${s.minScoreRequired}+ (Your score: ${workerScore})`
+              : 'Requires FRENVI Skill Verification')
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         };
       });
 
       return res.json({
         success: true,
         data: enriched,
+<<<<<<< HEAD
         workerMeta: {
           isVerified,
           workerScore,
@@ -566,6 +620,9 @@ const shiftController = {
                 ? { start: '4:00 AM', end: '11:00 PM' }
                 : null
         }
+=======
+        workerMeta: { isVerified, workerScore }
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       });
     } catch (err) {
       console.error('Get shifts error:', err);
@@ -665,7 +722,10 @@ const shiftController = {
         lng: Number.isFinite(Number(body.lng)) ? Number(body.lng) : 78.4071,
         pay,
         durationHours,
+<<<<<<< HEAD
         workersNeeded: Math.max(1, Math.min(3, Number(body.workersNeeded) || 1)),
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         startTime: String(body.startTime).trim(),
         endTime: String(body.endTime).trim(),
         date: String(body.date || 'Today').trim(),
@@ -684,7 +744,10 @@ const shiftController = {
         status,
         scheduledAt,
         active: status === 'LIVE',
+<<<<<<< HEAD
         acceptedWorkers: [],
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         reviewedAt: null,
         reviewedBy: '',
         rejectReason: ''
@@ -811,21 +874,45 @@ const shiftController = {
       shift.feedbackAt = null;
       await shift.save();
 
+<<<<<<< HEAD
       await notifyPosterBoonLive(shift);
       const matchNotify = await notifyMatchingDoers(shift);
 
       console.log(
         `✅ [BOON APPROVE] id=${shift._id} by=${reviewer} matchNotified=${matchNotify.notified}`
       );
+=======
+      try {
+        const poster = await User.findOne({ phone: shift.posterPhone });
+        if (poster) {
+          poster.notifications = poster.notifications || [];
+          poster.notifications.unshift({
+            title: 'Your boon is live',
+            body: `${shift.role || 'Boon'} at ${shift.brand || 'your outlet'} is now live on FRENVI.`,
+            type: 'shift',
+            unread: true,
+            createdAt: new Date()
+          });
+          if (poster.notifications.length > 50) poster.notifications = poster.notifications.slice(0, 50);
+          await poster.save();
+        }
+      } catch (e) { /* optional */ }
+
+      console.log(`✅ [BOON APPROVE] id=${shift._id} by=${reviewer}`);
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       const data = shift.toObject ? shift.toObject() : shift;
       return res.json({
         success: true,
         message: 'Boon approved — now live',
+<<<<<<< HEAD
         data: {
           ...data,
           id: String(shift._id),
           matchingDoersNotified: matchNotify.notified
         }
+=======
+        data: { ...data, id: String(shift._id) }
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       });
     } catch (err) {
       console.error('Approve shift error:', err);
@@ -1138,6 +1225,7 @@ const shiftController = {
   /**
    * GET /api/shifts/mine?phone=
    */
+<<<<<<< HEAD
   /**
    * POST /api/shifts/:id/boost
    * Poster boosts a LIVE boon from Responses — ranks higher + re-notifies matching doers.
@@ -1195,6 +1283,8 @@ const shiftController = {
     }
   },
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   async getMyShifts(req, res) {
     try {
       await promoteScheduledShifts();
@@ -1238,6 +1328,7 @@ const shiftController = {
               grade: (u && u.skillEvaluation && u.skillEvaluation.grade) || ''
             }
           : null;
+<<<<<<< HEAD
         // Never expose startOtp / endOtpHash to clients. End OTP plain → poster only while pending.
         const {
           startOtp,
@@ -1252,6 +1343,10 @@ const shiftController = {
           s.endOtpExpires &&
           new Date(s.endOtpExpires).getTime() > Date.now() &&
           !s.endOtpUsedAt;
+=======
+        // Never expose startOtp to poster list — they must hear it from the doer
+        const { startOtp, ...safe } = s;
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         return {
           ...safe,
           id: String(s._id),
@@ -1261,6 +1356,7 @@ const shiftController = {
             'f_auto,q_auto,c_fill,w_240,h_240'
           ),
           acceptor,
+<<<<<<< HEAD
           workStatus,
           doerArrivedAt: s.doerArrivedAt || null,
           workStartedAt: s.workStartedAt || null,
@@ -1272,6 +1368,12 @@ const shiftController = {
           boosted: !!s.boosted,
           boostedAt: s.boostedAt || null,
           urgent: !!(s.urgent || s.boosted)
+=======
+          workStatus: s.workStatus || 'NONE',
+          doerArrivedAt: s.doerArrivedAt || null,
+          workStartedAt: s.workStartedAt || null,
+          awaitingStartCode: s.workStatus === 'AWAITING_START'
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         };
       });
 
@@ -1366,6 +1468,7 @@ const shiftController = {
         return res.status(409).json({ success: false, message: 'Shift already filled' });
       }
 
+<<<<<<< HEAD
       const workerGender = normalizeGender(user.kycGender);
       if (workerGender && !shiftFitsGenderWindow(shift.startTime, shift.endTime, workerGender)) {
         return res.status(403).json({
@@ -1392,6 +1495,8 @@ const shiftController = {
         return res.status(409).json({ success: false, message: 'All slots for this shift are filled' });
       }
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       const pay = Number(shift.pay) || 0;
       const fee = Math.max(1, Math.round(pay * 0.05));
       if (pendingFees + fee > FEE_LIMIT) {
@@ -1408,6 +1513,7 @@ const shiftController = {
         });
       }
 
+<<<<<<< HEAD
       const acceptor = {
         phone: workerPhone,
         name: user.name || 'Doer',
@@ -1425,6 +1531,12 @@ const shiftController = {
         shift.status = 'FILLED';
         shift.active = false;
       }
+=======
+      shift.status = 'FILLED';
+      shift.acceptedBy = workerPhone;
+      shift.acceptedByName = user.name || 'Doer';
+      shift.acceptedAt = new Date();
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       await shift.save();
 
       const wallet = Number(user.walletBalance) || 0;
@@ -1532,6 +1644,7 @@ const shiftController = {
       if (!shift) {
         return res.status(404).json({ success: false, message: 'Shift not found' });
       }
+<<<<<<< HEAD
       if (!isAssignedWorker(shift, phone)) {
         return res.status(403).json({ success: false, message: 'Only the accepted doer can check in' });
       }
@@ -1540,6 +1653,12 @@ const shiftController = {
         shift.workStatus === 'COMPLETION_PENDING' ||
         shift.workStatus === 'COMPLETED'
       ) {
+=======
+      if (normalizePhone(shift.acceptedBy) !== phone) {
+        return res.status(403).json({ success: false, message: 'Only the accepted doer can check in' });
+      }
+      if (shift.workStatus === 'IN_PROGRESS' || shift.workStatus === 'COMPLETED') {
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         return res.json({
           success: true,
           message: 'Work already started',
@@ -1657,11 +1776,15 @@ const shiftController = {
           message: 'Only the boon poster can confirm start'
         });
       }
+<<<<<<< HEAD
       if (
         shift.workStatus === 'IN_PROGRESS' ||
         shift.workStatus === 'COMPLETION_PENDING' ||
         shift.workStatus === 'COMPLETED'
       ) {
+=======
+      if (shift.workStatus === 'IN_PROGRESS' || shift.workStatus === 'COMPLETED') {
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         return res.json({
           success: true,
           message: 'Work already started',
@@ -1731,6 +1854,7 @@ const shiftController = {
       console.error('confirmStart error:', err);
       return res.status(500).json({ success: false, message: 'Server error confirming start' });
     }
+<<<<<<< HEAD
   },
 
   /**
@@ -2053,6 +2177,8 @@ const shiftController = {
       console.error('confirmPayment error:', err);
       return res.status(500).json({ success: false, message: 'Server error confirming payment' });
     }
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   }
 };
 

@@ -93,6 +93,7 @@ app.use('/api/catalog', catalogRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/kyc', kycRoutes);
 
+<<<<<<< HEAD
 function resolvePublicLinks(req) {
   const port = process.env.PORT || 5000;
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
@@ -120,16 +121,23 @@ function resolvePublicLinks(req) {
 // Health Check Endpoint
 app.get('/api/health', (req, res) => {
   const links = resolvePublicLinks(req);
+=======
+// Health Check Endpoint
+app.get('/api/health', (req, res) => {
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   res.json({
     status: 'ONLINE',
     service: 'FRENVI Production API',
     timestamp: new Date().toISOString(),
+<<<<<<< HEAD
     links: {
       backend: links.backend,
       admin: links.admin,
       api: links.api,
       health: links.health
     },
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
     agoraConfigured: Boolean(process.env.AGORA_APP_ID && process.env.AGORA_APP_ID !== 'YOUR_AGORA_APP_ID'),
     mongoConfigured: Boolean(process.env.MONGODB_URI || process.env.MONGODB_URI_FALLBACK),
     mongoConnected: isConnected(),
@@ -144,6 +152,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+<<<<<<< HEAD
 // Root — JSON only. Admin UI panels live on the Admin app (:5173 /admin).
 app.get('/', (req, res) => {
   res.json({
@@ -153,6 +162,11 @@ app.get('/', (req, res) => {
     message: 'Backend is running',
     health: '/api/health'
   });
+=======
+// Admin redirect
+app.get('/', (req, res) => {
+  res.redirect('/admin');
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 });
 
 // Real-time Socket.io signaling & live assessment synchronization
@@ -205,6 +219,7 @@ async function startServer() {
   await authController.seedStaffAccounts();
 
   server.listen(PORT, '0.0.0.0', () => {
+<<<<<<< HEAD
     const adminUrl = String(process.env.ADMIN_PUBLIC_URL || `http://localhost:${PORT}/admin/`).replace(
       /\/?$/,
       '/'
@@ -224,6 +239,14 @@ async function startServer() {
     console.log(`   (separate)     also mirrored at http://localhost:${PORT}/admin/`);
     console.log(`-------------------------------------------------------`);
     console.log(`🪪 Cashfree KYC:  ${isCashfreeConfigured() ? cashfreeBaseUrl() : 'NOT CONFIGURED'}`);
+=======
+    console.log(`=======================================================`);
+    console.log(`🚀 FRENVI PRODUCTION BACKEND RUNNING ON PORT ${PORT}`);
+    console.log(`🌐 Base URL:            http://localhost:${PORT}`);
+    console.log(`👑 Assessor Web Portal: http://localhost:${PORT}/admin`);
+    console.log(`📡 Health Check:        http://localhost:${PORT}/api/health`);
+    console.log(`🪪 Cashfree KYC:        ${isCashfreeConfigured() ? cashfreeBaseUrl() : 'NOT CONFIGURED'}`);
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
     console.log(`=======================================================`);
   });
 }

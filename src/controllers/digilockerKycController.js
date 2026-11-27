@@ -16,7 +16,10 @@ const {
   fetchPreferredDocument,
   verifyWebhookSignature,
   mapCashfreeStatusToInternal,
+<<<<<<< HEAD
   normalizeGender,
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   URL_TTL_MS,
   SUPPORTED_DOCUMENTS
 } = require('../services/cashfreeDigilocker');
@@ -63,8 +66,12 @@ function publicKyc(user) {
     isAdult: normalizeAdultFlag(u),
     kycRejectedReason: u.kycRejectedReason || '',
     underage: isConfirmedUnderage(u),
+<<<<<<< HEAD
     kycGender: normalizeGender(u.kycGender) || u.kycGender || '',
     gender: normalizeGender(u.kycGender) || u.kycGender || '',
+=======
+    kycGender: u.kycGender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
     kycAddress: u.kycAddress || '',
     kycVerifiedAt: u.kycVerifiedAt || null,
     kycSource: u.kycSource || '',
@@ -110,6 +117,7 @@ button{background:#E31837;color:#fff;border:0;border-radius:10px;padding:12px 18
   <h1 class="${ok ? 'ok' : 'bad'}">${safeTitle}</h1>
   <p>${safeMsg}</p>
   <p style="font-size:11px;color:#64748b">ID: ${vid}</p>
+<<<<<<< HEAD
   <button type="button" onclick="returnToFrenvi()">Close &amp; return to FRENVI</button>
 </div>
 <script>
@@ -141,6 +149,16 @@ try {
   }
 } catch (e) {}
 setTimeout(function () { returnToFrenvi(); }, 900);
+=======
+  <button type="button" onclick="try{window.close()}catch(e){};location.href='about:blank'">Close &amp; return to FRENVI</button>
+</div>
+<script>
+try {
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage({ type: 'FRENVI_DIGILOCKER_CALLBACK', verificationId: ${JSON.stringify(vid)}, ok: ${ok ? 'true' : 'false'} }, '*');
+  }
+} catch (e) {}
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 </script>
 </body></html>`;
 }
@@ -163,14 +181,21 @@ async function finalizeFromDocument(session, docResult) {
   const age = adultCheck.age != null ? adultCheck.age : ageFromDob(dobRaw);
   const verifiedName = data.name || session.verifiedName || 'Worker';
 
+<<<<<<< HEAD
   const gender = normalizeGender(data.gender) || String(data.gender || '').trim().toLowerCase();
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   session.selectedDocumentType = docResult.documentType;
   session.verifiedName = verifiedName;
   session.verifiedDob = dobRaw;
   session.dateOfBirth = dobDate;
   session.age = age;
+<<<<<<< HEAD
   session.gender = gender;
+=======
+  session.gender = data.gender || '';
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   session.address = data.address || '';
   session.documentLast4 = data.documentLast4 || '';
 
@@ -210,7 +235,11 @@ async function finalizeFromDocument(session, docResult) {
         age,
         isAdult: false,
         kycRejectedReason: 'UNDERAGE',
+<<<<<<< HEAD
         kycGender: gender,
+=======
+        kycGender: data.gender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         kycAddress: data.address || '',
         kycVerifiedAt: null,
         kycSource: 'cashfree_digilocker'
@@ -236,8 +265,11 @@ async function finalizeFromDocument(session, docResult) {
         dateOfBirth: dobDate,
         kycStatus: 'FAILED',
         isAdult: false,
+<<<<<<< HEAD
         gender,
         kycGender: gender,
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         minAge,
         digilockerStatus: session.status,
         kycDocumentType: docResult.documentType
@@ -268,13 +300,18 @@ async function finalizeFromDocument(session, docResult) {
       age,
       isAdult: true,
       kycRejectedReason: '',
+<<<<<<< HEAD
       kycGender: gender,
+=======
+      kycGender: data.gender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       kycAddress: data.address || '',
       kycVerifiedAt: new Date(),
       kycSource: 'cashfree_digilocker'
     });
     if (verifiedName && verifiedName !== 'Worker') user.name = verifiedName;
     user.notifications = user.notifications || [];
+<<<<<<< HEAD
     const genderLabel =
       gender === 'male' ? 'Male' : gender === 'female' ? 'Female' : '';
     user.notifications.unshift({
@@ -282,6 +319,11 @@ async function finalizeFromDocument(session, docResult) {
       body: `Verified with ${docResult.documentType.replace('_', ' ')} (age ${age}${
         genderLabel ? ', ' + genderLabel : ''
       }). Continue to skill assessment.`,
+=======
+    user.notifications.unshift({
+      title: 'Identity verified via DigiLocker',
+      body: `Verified with ${docResult.documentType.replace('_', ' ')} (age ${age}). Continue to skill assessment.`,
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       type: 'system',
       unread: true,
       createdAt: new Date()
@@ -290,7 +332,11 @@ async function finalizeFromDocument(session, docResult) {
   }
 
   console.log(
+<<<<<<< HEAD
     `✅ [KYC-DL] Verified phone=${session.phone} doc=${docResult.documentType} age=${age} gender=${gender || 'n/a'}`
+=======
+    `✅ [KYC-DL] Verified phone=${session.phone} doc=${docResult.documentType} age=${age}`
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   );
 
   return {
@@ -301,8 +347,11 @@ async function finalizeFromDocument(session, docResult) {
       name: verifiedName,
       age,
       isAdult: true,
+<<<<<<< HEAD
       gender,
       kycGender: gender,
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       digilockerStatus: 'VERIFIED',
       nextStep: 'assessment'
     }

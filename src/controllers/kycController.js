@@ -27,6 +27,7 @@ const MAX_SEND_PER_HOUR = 8;
 const MAX_VERIFY_PER_SESSION = 6;
 const HOUR_MS = 60 * 60 * 1000;
 
+<<<<<<< HEAD
 function normalizeKycGender(raw) {
   const g = String(raw || '').trim().toLowerCase().replace(/[^a-z]/g, '');
   if (!g) return '';
@@ -37,6 +38,8 @@ function normalizeKycGender(raw) {
   return '';
 }
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }
@@ -79,8 +82,12 @@ function publicKyc(user) {
     isAdult: normalizeAdultFlag(u),
     kycRejectedReason: u.kycRejectedReason || '',
     underage: isConfirmedUnderage(u),
+<<<<<<< HEAD
     kycGender: normalizeKycGender(u.kycGender) || u.kycGender || '',
     gender: normalizeKycGender(u.kycGender) || u.kycGender || '',
+=======
+    kycGender: u.kycGender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
     kycAddress: u.kycAddress || '',
     kycVerifiedAt: u.kycVerifiedAt || null,
     kycSource: u.kycSource || ''
@@ -459,7 +466,11 @@ const kycController = {
           age,
           isAdult: false,
           kycRejectedReason: 'UNDERAGE',
+<<<<<<< HEAD
           kycGender: normalizeKycGender(result.data && result.data.gender),
+=======
+          kycGender: (result.data && result.data.gender) || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
           kycAddress: (result.data && result.data.address) || '',
           kycVerifiedAt: null,
           kycSource: result.source || 'cashfree'
@@ -519,7 +530,11 @@ const kycController = {
         age,
         isAdult: true,
         kycRejectedReason: '',
+<<<<<<< HEAD
         kycGender: normalizeKycGender(result.data && result.data.gender),
+=======
+        kycGender: (result.data && result.data.gender) || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         kycAddress: (result.data && result.data.address) || '',
         kycVerifiedAt: new Date(),
         kycSource: result.source || 'cashfree'

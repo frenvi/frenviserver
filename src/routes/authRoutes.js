@@ -3,9 +3,12 @@ const router = express.Router();
 const authController = require('../controllers/authController');
 const { requireAuth } = require('../middleware/auth');
 
+<<<<<<< HEAD
 // POST /api/auth/check-phone  { phone } — exists? → skip name step for returning users
 router.post('/check-phone', authController.checkPhone);
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 // POST /api/auth/send-otp
 router.post('/send-otp', authController.sendOtp);
 

@@ -311,6 +311,7 @@ function maskId(value, keep = 4) {
   return `${'*'.repeat(Math.max(4, s.length - keep))}${s.slice(-keep)}`;
 }
 
+<<<<<<< HEAD
 /**
  * DigiLocker / Cashfree gender → 'male' | 'female' | '' (unknown).
  * Accepts M/F, Male/Female, and common Aadhaar variants.
@@ -328,6 +329,8 @@ function normalizeGender(raw) {
   return '';
 }
 
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
 function normalizeDocument(type, json) {
   if (type === 'AADHAAR') {
     const uid = String(json.uid || '').replace(/x/gi, '');
@@ -335,7 +338,11 @@ function normalizeDocument(type, json) {
       name: json.name || '',
       dob: json.dob || '',
       yearOfBirth: json.year_of_birth || '',
+<<<<<<< HEAD
       gender: normalizeGender(json.gender),
+=======
+      gender: json.gender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       address: formatAddress(json.split_address) || '',
       careOf: json.care_of || '',
       documentLast4: uid.slice(-4) || '',
@@ -348,7 +355,11 @@ function normalizeDocument(type, json) {
       name: json.name_pan_card || json.name || '',
       dob: json.dob || '',
       yearOfBirth: '',
+<<<<<<< HEAD
       gender: normalizeGender(json.gender),
+=======
+      gender: json.gender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
       address: '',
       careOf: '',
       documentLast4: pan.slice(-4),
@@ -361,7 +372,11 @@ function normalizeDocument(type, json) {
     name: json.name || '',
     dob: json.dob || '',
     yearOfBirth: '',
+<<<<<<< HEAD
     gender: normalizeGender(json.gender),
+=======
+    gender: json.gender || '',
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
     address: json.present_address || json.permanent_address || '',
     careOf: json.care_of || '',
     documentLast4: dl.slice(-4),
@@ -459,7 +474,10 @@ module.exports = {
   URL_TTL_MS,
   makeVerificationId,
   normalizeDocuments,
+<<<<<<< HEAD
   normalizeGender,
+=======
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
   verifyDigilockerAccount,
   createDigilockerUrl,
   getDigilockerStatus,

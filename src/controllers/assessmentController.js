@@ -147,6 +147,7 @@ const assessmentController = {
           status: skillEvaluation ? status : (status === 'COMPLETED' ? 'NEW' : status),
           verified: !!(skillEvaluation && (user ? user.verified : (skillEvaluation.score || 0) > 30)),
           booking: activeBooking,
+<<<<<<< HEAD
           skillEvaluation,
           assessedDesignationIds: (user && Array.isArray(user.assessedDesignationIds))
             ? user.assessedDesignationIds
@@ -154,6 +155,9 @@ const assessmentController = {
           assessedDesignationTitles: (user && Array.isArray(user.assessedDesignationTitles))
             ? user.assessedDesignationTitles
             : []
+=======
+          skillEvaluation
+>>>>>>> ea075ffaaee34523dbf0dce6614371553b068d14
         }
       });
     } catch (err) {
