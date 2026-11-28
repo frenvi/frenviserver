@@ -1,7 +1,35 @@
 const crypto = require('crypto');
-
 const Shift = require('../models/Shift');
 const User = require('../models/User');
+const Report = require('../models/Report');
+const realtimeBus = require('../services/realtimeBus');
+
+function broadcastShiftEvent(shift, eventType, extraPhones = [], refreshGlobal = false) {
+  try {
+    const phones = [];
+    if (shift && shift.posterPhone) phones.push(shift.posterPhone);
+    if (shift && shift.acceptedBy) phones.push(shift.acceptedBy);
+    if (shift && Array.isArray(shift.acceptedWorkers)) {
+      shift.acceptedWorkers.forEach((w) => {
+        if (w && w.phone) phones.push(w.phone);
+      });
+    }
+    (Array.isArray(extraPhones) ? extraPhones : [extraPhones]).forEach((p) => {
+      if (p) phones.push(p);
+    });
+    const payload = {
+      shiftId: shift ? String(shift._id || shift.id || '') : '',
+      eventType: String(eventType || 'updated'),
+      status: shift ? shift.status : '',
+      workStatus: shift ? shift.workStatus : '',
+      ts: Date.now()
+    };
+    realtimeBus.emitToPhones(phones, 'shift:updated', payload);
+    if (refreshGlobal) {
+      realtimeBus.emitShiftsRefresh(payload);
+    }
+  } catch (_) {}
+}
 const { isConnected } = require('../config/db');
 const { isConfirmedUnderage, MINOR_MESSAGE } = require('../utils/ageFromDob');
 const {
@@ -12,6 +40,7 @@ const {
   isConfigured: isCloudinaryConfigured
 } = require('../services/cloudinaryMedia');
 const { sendBoonAccepted } = require('../services/smsService');
+const pricingService = require('../services/pricingService');
 
 const END_OTP_TTL_MS = Math.max(
   5 * 60 * 1000,
@@ -37,7 +66,6 @@ function isAssignedWorker(shift, phone) {
   const workers = Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers : [];
   return workers.some((w) => normalizePhone(w.phone) === p);
 }
-
 
 const SEED_SHIFTS = [
   {
@@ -191,8 +219,8 @@ function haversineMeters(lat1, lng1, lat2, lng2) {
 }
 
 function startOtpRadiusM() {
-  const n = Number(process.env.START_OTP_RADIUS_M || 200);
-  return Number.isFinite(n) && n > 30 ? n : 200;
+  const n = Number(process.env.START_OTP_RADIUS_M || 50);
+  return Number.isFinite(n) && n >= 20 ? n : 50;
 }
 
 function pushUserNotification(user, notif) {
@@ -289,8 +317,14 @@ async function notifyMatchingDoers(shift, opts = {}) {
   const designationId = String((shift && shift.designationId) || '').trim();
   if (!designationId) return { notified: 0, skippedRadius: 0, skippedNoLocation: 0 };
   const posterPhone = normalizePhone(shift.posterPhone);
+  const excludePhone = normalizePhone(opts && opts.excludePhone);
   const boosted = !!(opts && opts.boosted);
-  const title = boosted ? 'Boosted match near you' : 'New matching boon nearby';
+  const reopened = !!(opts && opts.reopened);
+  const title = boosted
+    ? 'Boosted match near you'
+    : reopened
+      ? 'Shift reopened near you'
+      : 'New matching boon nearby';
   const roleLabel = shift.role || shift.designationTitle || 'shift';
   const brandLabel = shift.brand || 'an outlet';
   const shiftLat = Number(shift.lat);
@@ -300,15 +334,21 @@ async function notifyMatchingDoers(shift, opts = {}) {
     verified: true,
     assessedDesignationIds: designationId
   };
-  if (posterPhone.length === 10) query.phone = { $ne: posterPhone };
+  const excluded = [posterPhone, excludePhone].filter((p) => p.length === 10);
+  if (excluded.length) query.phone = { $nin: excluded };
 
   const users = await User.find(query).limit(300);
   let notified = 0;
   let skippedRadius = 0;
   let skippedNoLocation = 0;
+  const addAmount = Math.max(0, Math.round(Number(opts && opts.addAmount) || 0));
 
   for (const u of users) {
     try {
+      const uPhone = normalizePhone(u.phone);
+      // Never notify the poster or the doer who just cancelled
+      if (posterPhone.length === 10 && uPhone === posterPhone) continue;
+      if (excludePhone.length === 10 && uPhone === excludePhone) continue;
       const geo = userWithinWorkRadius(u, shiftLat, shiftLng);
       if (!geo.ok) {
         if (geo.reason === 'NO_USER_LOCATION' || geo.reason === 'NO_SHIFT_LOCATION') {
@@ -322,9 +362,14 @@ async function notifyMatchingDoers(shift, opts = {}) {
       const distLabel =
         geo.distanceKm != null ? `${geo.distanceKm} km away` : 'near you';
       const radiusLabel = geo.radiusKm != null ? `within your ${geo.radiusKm} km radius` : '';
+      const boostPayNote = addAmount > 0
+        ? ` (+₹${addAmount} boost · ₹${Number(shift.pay || 0).toLocaleString('en-IN')})`
+        : '';
       const body = boosted
-        ? `${brandLabel} boosted a ${roleLabel} boon (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
-        : `${brandLabel} posted a ${roleLabel} boon (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to apply.`;
+        ? `${brandLabel} boosted a ${roleLabel} boon${boostPayNote} (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
+        : reopened
+          ? `${brandLabel}'s ${roleLabel} boon is open again (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
+          : `${brandLabel} posted a ${roleLabel} boon (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to apply.`;
 
       pushUserNotification(u, {
         title,
@@ -332,8 +377,18 @@ async function notifyMatchingDoers(shift, opts = {}) {
         type: 'shift',
         meta: {
           shiftId: String(shift._id || ''),
+          posterPhone,
           designationId,
+          role: roleLabel,
+          brand: brandLabel,
+          location: String(shift.location || ''),
+          pay: Number(shift.pay || 0),
+          hours: Number(shift.hours || 0),
+          startTime: String(shift.startTime || ''),
+          endTime: String(shift.endTime || ''),
+          isNewBoon: true,
           boosted: !!boosted,
+          addAmount,
           distanceKm: geo.distanceKm,
           workRadiusKm: geo.radiusKm
         }
@@ -343,23 +398,14 @@ async function notifyMatchingDoers(shift, opts = {}) {
     } catch (e) { /* continue */ }
   }
   console.log(
-    `📣 [MATCH-NOTIFY] shift=${shift._id} desig=${designationId} notified=${notified} outOfRadius=${skippedRadius} noLoc=${skippedNoLocation} boosted=${!!boosted}`
+    `📣 [MATCH-NOTIFY] shift=${shift._id} desig=${designationId} notified=${notified} outOfRadius=${skippedRadius} noLoc=${skippedNoLocation} boosted=${!!boosted} addAmount=${addAmount}`
   );
   return { notified, skippedRadius, skippedNoLocation };
 }
 
-async function notifyPosterBoonLive(shift) {
-  try {
-    const poster = await User.findOne({ phone: normalizePhone(shift.posterPhone) });
-    if (!poster) return;
-    pushUserNotification(poster, {
-      title: 'Your boon is live',
-      body: `${shift.role || 'Boon'} at ${shift.brand || 'your outlet'} is now live on FRENVI. Matching assessed doers in their work radius were notified.`,
-      type: 'shift',
-      meta: { shiftId: String(shift._id || '') }
-    });
-    await poster.save();
-  } catch (e) { /* optional */ }
+async function notifyPosterBoonLive() {
+  // Do not send/show the poster's own posted boon notification (neither in-app nor in notification bar)
+  return;
 }
 
 async function promoteScheduledShifts() {
@@ -395,7 +441,103 @@ function validateCreatePayload(body) {
   return { errors, phone, pay };
 }
 
+async function resolvePricingForPost(body, pay) {
+  const durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || 6));
+  const skillLevel = pricingService.normalizeSkill(body.skillLevel || body.skill || 'newbie');
+  const quote = await pricingService.quote(durationHours, skillLevel, pay);
+  if (Number(pay) < quote.floorPayout) {
+    const err = new Error(
+      `Pay cannot be below Frenvi floor of ₹${quote.floorPayout} for ${quote.hours}h ${quote.skillLevel}`
+    );
+    err.code = 'PAY_BELOW_FLOOR';
+    err.quote = quote;
+    throw err;
+  }
+  return {
+    durationHours,
+    skillLevel: quote.skillLevel,
+    pay: quote.payout,
+    payFloor: quote.floorPayout,
+    feePercent: quote.feePercent,
+    posterPays: quote.posterPays,
+    frenviFee: quote.frenviFee,
+    quote
+  };
+}
+
+const smsService = require('../services/smsService');
+const { getSmsConfig } = require('../config/sms');
+const workPhoneOtpStore = new Map();
+
 const shiftController = {
+  /**
+   * POST /api/shifts/work-phone/send-otp
+   * Sends a 4-digit OTP to the poster's business/work phone using DLT START_OTP template (1707175698863506722).
+   */
+  async sendWorkPhoneOtp(req, res) {
+    try {
+      const workPhone = normalizePhone(req.body && (req.body.workPhone || req.body.phone));
+      if (workPhone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Enter a valid 10-digit business phone number' });
+      }
+      const otp = String(Math.floor(1000 + Math.random() * 9000));
+      workPhoneOtpStore.set(workPhone, {
+        otp,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+        verified: false
+      });
+
+      const smsRes = await smsService.sendStartOtp(workPhone, otp);
+      const cfg = getSmsConfig();
+      const payload = {
+        success: true,
+        message: smsRes.success
+          ? `OTP sent to +91 ${workPhone}`
+          : 'OTP generated (SMS gateway not configured)',
+        smsSent: !!smsRes.success
+      };
+      if (cfg.returnOtpInResponse || !smsRes.success) {
+        payload.devOtp = otp;
+      }
+      return res.json(payload);
+    } catch (err) {
+      console.error('sendWorkPhoneOtp error:', err);
+      return res.status(500).json({ success: false, message: 'Could not send OTP' });
+    }
+  },
+
+  /**
+   * POST /api/shifts/work-phone/verify-otp
+   * Verifies the 4-digit OTP for the poster's business/work phone.
+   */
+  async verifyWorkPhoneOtp(req, res) {
+    try {
+      const workPhone = normalizePhone(req.body && (req.body.workPhone || req.body.phone));
+      const otp = String((req.body && req.body.otp) || '').replace(/\D/g, '').slice(0, 6);
+      if (workPhone.length !== 10 || otp.length < 4) {
+        return res.status(400).json({ success: false, message: 'Enter valid phone and 4-digit OTP' });
+      }
+      const rec = workPhoneOtpStore.get(workPhone);
+      if (!rec || Date.now() > rec.expiresAt) {
+        return res.status(400).json({ success: false, message: 'OTP expired — tap Verify to resend' });
+      }
+      if (String(rec.otp) !== otp) {
+        return res.status(400).json({ success: false, message: 'Incorrect OTP — please try again' });
+      }
+      rec.verified = true;
+      rec.verifiedAt = Date.now();
+      workPhoneOtpStore.set(workPhone, rec);
+      return res.json({
+        success: true,
+        verified: true,
+        workPhone,
+        message: 'Business number verified'
+      });
+    } catch (err) {
+      console.error('verifyWorkPhoneOtp error:', err);
+      return res.status(500).json({ success: false, message: 'Could not verify OTP' });
+    }
+  },
   async seedIfEmpty() {
     try {
       const count = await Shift.countDocuments();
@@ -465,7 +607,6 @@ const shiftController = {
         Number.isFinite(workerLat) &&
         Number.isFinite(workerLng);
 
-
       let shifts = [];
       try {
         const query = { active: true, status: status || 'LIVE' };
@@ -473,6 +614,12 @@ const shiftController = {
         if (designationId) query.designationId = designationId;
         else if (filterToAssessed) query.designationId = { $in: assessedDesignationIds };
         if (category && category !== 'all') query.category = category;
+        // Never show the worker their own posted boons or boons they already cancelled
+        const viewerPhone = normalizePhone(phone);
+        if (viewerPhone.length === 10) {
+          query.posterPhone = { $ne: viewerPhone };
+          query.cancelledByPhones = { $ne: viewerPhone };
+        }
 
         // Boosted / urgent first, then newest
         shifts = await Shift.find(query)
@@ -534,6 +681,7 @@ const shiftController = {
             ? photo
             : (s.outletPhoto || ''),
           boosted: !!s.boosted,
+          boostExtraPay: Number(s.boostExtraPay) || 0,
           urgent: !!(s.urgent || s.boosted),
           matchesAssessment,
           distanceKm,
@@ -592,7 +740,18 @@ const shiftController = {
         return res.status(400).json({ success: false, message: errors[0], errors });
       }
 
-      const durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || 6));
+      let pricing;
+      try {
+        pricing = await resolvePricingForPost(body, pay);
+      } catch (priceErr) {
+        return res.status(400).json({
+          success: false,
+          code: priceErr.code || 'PRICING_INVALID',
+          message: priceErr.message || 'Invalid pricing',
+          data: priceErr.quote || null
+        });
+      }
+      const durationHours = pricing.durationHours;
       const categories = Array.isArray(body.categories)
         ? body.categories.map((c) => ({
             id: String(c.id || c),
@@ -666,10 +825,14 @@ const shiftController = {
         location: String(body.location).trim(),
         lat: Number.isFinite(Number(body.lat)) ? Number(body.lat) : 17.4326,
         lng: Number.isFinite(Number(body.lng)) ? Number(body.lng) : 78.4071,
-        pay,
+        pay: pricing.pay,
         durationHours,
+        skillLevel: pricing.skillLevel,
+        feePercent: pricing.feePercent,
+        posterPays: pricing.posterPays,
+        frenviFee: pricing.frenviFee,
+        payFloor: pricing.payFloor,
         workersNeeded: Math.max(1, Math.min(3, Number(body.workersNeeded) || 1)),
-
         startTime: String(body.startTime).trim(),
         endTime: String(body.endTime).trim(),
         date: String(body.date || 'Today').trim(),
@@ -684,12 +847,11 @@ const shiftController = {
         verifiedOnly: body.verifiedOnly !== false,
         minScoreRequired: Number.isFinite(Number(body.minScoreRequired))
           ? Number(body.minScoreRequired)
-          : 30,
+          : (pricing.skillLevel === 'skilled' ? 60 : 30),
         status,
         scheduledAt,
         active: status === 'LIVE',
         acceptedWorkers: [],
-
         reviewedAt: null,
         reviewedBy: '',
         rejectReason: ''
@@ -818,6 +980,7 @@ const shiftController = {
 
       await notifyPosterBoonLive(shift);
       const matchNotify = await notifyMatchingDoers(shift);
+      broadcastShiftEvent(shift, 'approved', [], true);
 
       console.log(
         `✅ [BOON APPROVE] id=${shift._id} by=${reviewer} matchNotified=${matchNotify.notified}`
@@ -934,15 +1097,35 @@ const shiftController = {
       textFields.forEach((key) => {
         if (body[key] != null) shift[key] = String(body[key]).trim();
       });
-      if (body.pay != null) {
-        const pay = Number(body.pay);
-        if (!Number.isFinite(pay) || pay < 50) {
-          return res.status(400).json({ success: false, message: 'Pay must be at least ₹50' });
-        }
-        shift.pay = pay;
-      }
       if (body.durationHours != null) {
         shift.durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || shift.durationHours));
+      }
+      if (body.skillLevel != null) {
+        shift.skillLevel = pricingService.normalizeSkill(body.skillLevel);
+      }
+      if (body.pay != null || body.skillLevel != null || body.durationHours != null) {
+        try {
+          const pricing = await resolvePricingForPost(
+            {
+              durationHours: shift.durationHours,
+              skillLevel: shift.skillLevel || body.skillLevel || 'newbie'
+            },
+            body.pay != null ? Number(body.pay) : Number(shift.pay)
+          );
+          shift.pay = pricing.pay;
+          shift.payFloor = pricing.payFloor;
+          shift.skillLevel = pricing.skillLevel;
+          shift.feePercent = pricing.feePercent;
+          shift.posterPays = pricing.posterPays;
+          shift.frenviFee = pricing.frenviFee;
+        } catch (priceErr) {
+          return res.status(400).json({
+            success: false,
+            code: priceErr.code || 'PAY_BELOW_FLOOR',
+            message: priceErr.message,
+            data: priceErr.quote || null
+          });
+        }
       }
       if (body.lat != null && Number.isFinite(Number(body.lat))) shift.lat = Number(body.lat);
       if (body.lng != null && Number.isFinite(Number(body.lng))) shift.lng = Number(body.lng);
@@ -1092,15 +1275,35 @@ const shiftController = {
       textFields.forEach((key) => {
         if (body[key] != null) shift[key] = String(body[key]).trim();
       });
-      if (body.pay != null) {
-        const pay = Number(body.pay);
-        if (!Number.isFinite(pay) || pay < 50) {
-          return res.status(400).json({ success: false, message: 'Pay must be at least ₹50' });
-        }
-        shift.pay = pay;
-      }
       if (body.durationHours != null) {
         shift.durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || shift.durationHours));
+      }
+      if (body.skillLevel != null) {
+        shift.skillLevel = pricingService.normalizeSkill(body.skillLevel);
+      }
+      if (body.pay != null || body.skillLevel != null || body.durationHours != null) {
+        try {
+          const pricing = await resolvePricingForPost(
+            {
+              durationHours: shift.durationHours,
+              skillLevel: shift.skillLevel || 'newbie'
+            },
+            body.pay != null ? Number(body.pay) : Number(shift.pay)
+          );
+          shift.pay = pricing.pay;
+          shift.payFloor = pricing.payFloor;
+          shift.skillLevel = pricing.skillLevel;
+          shift.feePercent = pricing.feePercent;
+          shift.posterPays = pricing.posterPays;
+          shift.frenviFee = pricing.frenviFee;
+        } catch (priceErr) {
+          return res.status(400).json({
+            success: false,
+            code: priceErr.code || 'PAY_BELOW_FLOOR',
+            message: priceErr.message,
+            data: priceErr.quote || null
+          });
+        }
       }
       if (body.lat != null && Number.isFinite(Number(body.lat))) shift.lat = Number(body.lat);
       if (body.lng != null && Number.isFinite(Number(body.lng))) shift.lng = Number(body.lng);
@@ -1144,6 +1347,146 @@ const shiftController = {
    * GET /api/shifts/mine?phone=
    */
   /**
+   * POST /api/shifts/:id/cancel
+   * Accepted doer cancels at least 30 minutes before shift start.
+   * Re-opens the shift on Home and notifies nearby matching doers in the same category.
+   */
+  async cancelShift(req, res) {
+    try {
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const id = req.params.id;
+      const phone = normalizePhone((req.auth && req.auth.phone) || (req.body && req.body.phone));
+      if (phone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Auth phone required' });
+      }
+      const shift = await Shift.findById(id);
+      if (!shift) {
+        return res.status(404).json({ success: false, message: 'Shift not found' });
+      }
+      const isPrimary = normalizePhone(shift.acceptedBy) === phone;
+      const workers = Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers : [];
+      const inWorkers = workers.some((w) => normalizePhone(w.phone) === phone);
+      if (!isPrimary && !inWorkers) {
+        return res.status(403).json({ success: false, message: 'You have not accepted this shift' });
+      }
+      if (['IN_PROGRESS', 'COMPLETION_PENDING', 'COMPLETED'].includes(shift.workStatus || 'NONE')) {
+        return res.status(400).json({
+          success: false,
+          message: 'Work already started — cannot cancel now'
+        });
+      }
+
+      // Enforce 30-minute lock before shift start
+      const startMs = (() => {
+        try {
+          let baseDate = null;
+          const iso = String(shift.shiftDateIso || '').slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+            const [y, m, d] = iso.split('-').map(Number);
+            baseDate = new Date(y, m - 1, d);
+          } else {
+            const raw = String(shift.date || '').trim();
+            const now = new Date();
+            if (/^today$/i.test(raw)) {
+              baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            } else if (/^tomorrow$/i.test(raw)) {
+              baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+            } else {
+              const parsed = Date.parse(raw);
+              if (!Number.isNaN(parsed)) {
+                const pd = new Date(parsed);
+                baseDate = new Date(pd.getFullYear(), pd.getMonth(), pd.getDate());
+              }
+            }
+          }
+          if (!baseDate) return null;
+          const tm = String(shift.startTime || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+          if (!tm) return null;
+          let hh = parseInt(tm[1], 10);
+          const mm = parseInt(tm[2], 10) || 0;
+          const ap = (tm[3] || '').toUpperCase();
+          if (ap === 'PM' && hh < 12) hh += 12;
+          if (ap === 'AM' && hh === 12) hh = 0;
+          baseDate.setHours(hh, mm, 0, 0);
+          return baseDate.getTime();
+        } catch (_) {
+          return null;
+        }
+      })();
+
+      if (startMs != null && startMs - Date.now() < 30 * 60 * 1000) {
+        return res.status(400).json({
+          success: false,
+          code: 'CANCEL_WINDOW_CLOSED',
+          message: 'Cancellation is locked within 30 minutes of shift start'
+        });
+      }
+
+      // Remove this doer from acceptedWorkers / acceptedBy and reopen shift on Home
+      const remaining = workers.filter((w) => normalizePhone(w.phone) !== phone);
+      shift.acceptedWorkers = remaining;
+      if (remaining.length > 0) {
+        shift.acceptedBy = normalizePhone(remaining[0].phone);
+        shift.acceptedByName = remaining[0].name || '';
+        shift.acceptedAt = remaining[0].acceptedAt || shift.acceptedAt;
+      } else {
+        shift.acceptedBy = null;
+        shift.acceptedByName = '';
+        shift.acceptedAt = null;
+      }
+      shift.status = 'LIVE';
+      shift.active = true;
+      shift.workStatus = 'NONE';
+      shift.doerArrivedAt = null;
+      shift.startOtp = '';
+      shift.startOtpExpires = null;
+      shift.cancelledByPhones = Array.isArray(shift.cancelledByPhones) ? shift.cancelledByPhones : [];
+      if (!shift.cancelledByPhones.includes(phone)) {
+        shift.cancelledByPhones.push(phone);
+      }
+      shift.markModified('acceptedWorkers');
+      shift.markModified('cancelledByPhones');
+      await shift.save();
+
+      // Re-notify nearby matching doers in the same category (excluding poster & cancelling doer)
+      const matchNotify = await notifyMatchingDoers(shift, {
+        reopened: true,
+        excludePhone: phone
+      });
+      broadcastShiftEvent(shift, 'doer_cancelled', [phone], true);
+
+      // Notify poster that the shift reopened (redirect to Responses)
+      try {
+        const poster = await User.findOne({ phone: normalizePhone(shift.posterPhone) });
+        if (poster) {
+          pushUserNotification(poster, {
+            title: 'Doer cancelled — boon is live again',
+            body: `Your ${shift.role || 'boon'} at ${shift.brand || 'your outlet'} was cancelled by the doer and is back live for nearby matching doers.`,
+            type: 'boon_accepted',
+            meta: { shiftId: String(shift._id || ''), redirect: 'responses' }
+          });
+          await poster.save();
+        }
+      } catch (_) {}
+
+      return res.json({
+        success: true,
+        message: 'Shift cancelled and reopened for nearby doers',
+        data: {
+          shiftId: String(shift._id),
+          status: shift.status,
+          matchingDoersNotified: matchNotify.notified
+        }
+      });
+    } catch (err) {
+      console.error('cancelShift error:', err);
+      return res.status(500).json({ success: false, message: 'Server error cancelling shift' });
+    }
+  },
+
+  /**
    * POST /api/shifts/:id/boost
    * Poster boosts a LIVE boon from Responses — ranks higher + re-notifies matching doers.
    */
@@ -1177,20 +1520,35 @@ const shiftController = {
         });
       }
 
+      const rawAdd = req.body && (req.body.addAmount != null ? req.body.addAmount : req.body.boostAmount);
+      const addAmount = Math.max(0, Math.round(Number(rawAdd) || 0));
+      if (addAmount > 0) {
+        shift.pay = Math.round(Number(shift.pay || 0)) + addAmount;
+        shift.boostExtraPay = Math.round(Number(shift.boostExtraPay || 0)) + addAmount;
+        if (shift.posterPays != null) {
+          shift.posterPays = Math.round(Number(shift.posterPays || 0)) + addAmount;
+        }
+      }
+
       shift.boosted = true;
       shift.urgent = true;
       shift.boostedAt = new Date();
       await shift.save();
 
-      const matchNotify = await notifyMatchingDoers(shift, { boosted: true });
+      const matchNotify = await notifyMatchingDoers(shift, { boosted: true, addAmount });
+      broadcastShiftEvent(shift, 'boosted', [], true);
 
       return res.json({
         success: true,
-        message: `Boon boosted — ${matchNotify.notified} matching doer${matchNotify.notified === 1 ? '' : 's'} notified`,
+        message:
+          (addAmount > 0 ? `Added +₹${addAmount} & boosted — ` : 'Boon boosted — ') +
+          `${matchNotify.notified} matching doer${matchNotify.notified === 1 ? '' : 's'} notified`,
         data: {
           shiftId: String(shift._id),
           boosted: true,
           boostedAt: shift.boostedAt,
+          addAmount,
+          pay: shift.pay,
           matchingDoersNotified: matchNotify.notified
         }
       });
@@ -1216,9 +1574,16 @@ const shiftController = {
         shifts = [];
       }
 
-      const acceptorPhones = [
-        ...new Set(shifts.map((s) => normalizePhone(s.acceptedBy)).filter((p) => p.length === 10))
-      ];
+      const phoneSet = new Set();
+      shifts.forEach((s) => {
+        const p1 = normalizePhone(s.acceptedBy);
+        if (p1.length === 10) phoneSet.add(p1);
+        (Array.isArray(s.acceptedWorkers) ? s.acceptedWorkers : []).forEach((w) => {
+          const pw = normalizePhone(w && w.phone);
+          if (pw.length === 10) phoneSet.add(pw);
+        });
+      });
+      const acceptorPhones = Array.from(phoneSet);
       const usersByPhone = {};
       if (acceptorPhones.length) {
         try {
@@ -1233,16 +1598,35 @@ const shiftController = {
 
       const data = shifts.map((s) => {
         const photo = resolveShiftImage(s);
+        const workersNeeded = Math.max(1, Math.min(3, Number(s.workersNeeded) || 1));
+        const rawWorkers = Array.isArray(s.acceptedWorkers) ? s.acceptedWorkers : [];
+        const seenAcc = new Set();
+        const acceptors = [];
+        rawWorkers.forEach((w) => {
+          const pw = normalizePhone(w && w.phone);
+          if (pw.length !== 10 || seenAcc.has(pw)) return;
+          seenAcc.add(pw);
+          const u = usersByPhone[pw];
+          acceptors.push({
+            phone: pw,
+            name: (w && w.name) || (u && u.name) || 'Doer',
+            acceptedAt: (w && w.acceptedAt) || null,
+            score: (u && u.skillEvaluation && u.skillEvaluation.score) || null,
+            grade: (u && u.skillEvaluation && u.skillEvaluation.grade) || ''
+          });
+        });
         const accPhone = normalizePhone(s.acceptedBy);
-        const u = usersByPhone[accPhone];
-        const acceptor = accPhone
-          ? {
-              phone: accPhone,
-              name: s.acceptedByName || (u && u.name) || 'Doer',
-              score: (u && u.skillEvaluation && u.skillEvaluation.score) || null,
-              grade: (u && u.skillEvaluation && u.skillEvaluation.grade) || ''
-            }
-          : null;
+        if (accPhone.length === 10 && !seenAcc.has(accPhone)) {
+          const u = usersByPhone[accPhone];
+          acceptors.push({
+            phone: accPhone,
+            name: s.acceptedByName || (u && u.name) || 'Doer',
+            acceptedAt: s.acceptedAt || null,
+            score: (u && u.skillEvaluation && u.skillEvaluation.score) || null,
+            grade: (u && u.skillEvaluation && u.skillEvaluation.grade) || ''
+          });
+        }
+        const acceptor = acceptors[0] || null;
         // Never expose startOtp / endOtpHash to clients. End OTP plain → poster only while pending.
         const {
           startOtp,
@@ -1266,6 +1650,9 @@ const shiftController = {
             'f_auto,q_auto,c_fill,w_240,h_240'
           ),
           acceptor,
+          acceptors,
+          workersNeeded,
+          acceptedCount: acceptors.length,
           workStatus,
           doerArrivedAt: s.doerArrivedAt || null,
           workStartedAt: s.workStartedAt || null,
@@ -1276,6 +1663,7 @@ const shiftController = {
           completionPending: workStatus === 'COMPLETION_PENDING',
           boosted: !!s.boosted,
           boostedAt: s.boostedAt || null,
+          boostExtraPay: Number(s.boostExtraPay) || 0,
           urgent: !!(s.urgent || s.boosted)
         };
       });
@@ -1312,6 +1700,33 @@ const shiftController = {
       const user = await User.findOne({ phone: workerPhone });
       if (!user) {
         return res.status(404).json({ success: false, message: 'User not found. Please login again.' });
+      }
+
+      // Enforce admin Temporary / Permanent ban
+      if (user.banType === 'PERMANENT') {
+        return res.status(403).json({
+          success: false,
+          code: 'USER_BANNED',
+          message: user.banReason
+            ? `Account permanently banned: ${user.banReason}`
+            : 'Your account is permanently banned from accepting boons. Contact FRENVI support.'
+        });
+      }
+      if (user.banType === 'TEMPORARY') {
+        const until = user.banUntil ? new Date(user.banUntil) : null;
+        if (until && until.getTime() > Date.now()) {
+          const untilStr = until.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+          return res.status(403).json({
+            success: false,
+            code: 'USER_BANNED',
+            message: `Your account is temporarily banned until ${untilStr}${user.banReason ? ' (' + user.banReason + ')' : ''}.`
+          });
+        }
+        // Temporary ban expired — auto-clear
+        user.banType = 'NONE';
+        user.banUntil = null;
+        user.banReason = '';
+        await user.save();
       }
 
       if (user.kycStatus !== 'VERIFIED') {
@@ -1387,7 +1802,15 @@ const shiftController = {
 
       const needed = Math.max(1, Math.min(3, Number(shift.workersNeeded) || 1));
       const workers = Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers.slice() : [];
-      if (workers.some((w) => String(w.phone) === workerPhone) || shift.acceptedBy === workerPhone) {
+      const legacyAcc = normalizePhone(shift.acceptedBy);
+      if (legacyAcc.length === 10 && !workers.some((w) => normalizePhone(w && w.phone) === legacyAcc)) {
+        workers.unshift({
+          phone: legacyAcc,
+          name: shift.acceptedByName || 'Doer',
+          acceptedAt: shift.acceptedAt || new Date()
+        });
+      }
+      if (workers.some((w) => normalizePhone(w && w.phone) === workerPhone) || legacyAcc === workerPhone) {
         return res.status(409).json({ success: false, message: 'You already accepted this shift' });
       }
       if (workers.length >= needed) {
@@ -1420,6 +1843,7 @@ const shiftController = {
       };
       workers.push(acceptor);
       shift.acceptedWorkers = workers;
+      shift.markModified('acceptedWorkers');
       // Keep legacy single-slot fields for older clients
       if (!shift.acceptedBy) {
         shift.acceptedBy = workerPhone;
@@ -1474,9 +1898,34 @@ const shiftController = {
       if (user.notifications.length > 50) user.notifications = user.notifications.slice(0, 50);
       await user.save();
 
+      // Notify the poster that somebody accepted their boon (redirects to Responses)
+      try {
+        const posterPhone = normalizePhone(shift.posterPhone);
+        if (posterPhone.length === 10 && posterPhone !== workerPhone) {
+          const poster = await User.findOne({ phone: posterPhone });
+          if (poster) {
+            pushUserNotification(poster, {
+              title: 'Somebody accepted your boon!',
+              body: `${acceptor.name} accepted ${shift.role || 'your boon'} at ${shift.brand || 'your outlet'} (₹${pay}). Tap to view Responses.`,
+              type: 'boon_accepted',
+              meta: {
+                shiftId: String(shift._id || ''),
+                doerPhone: workerPhone,
+                doerName: acceptor.name,
+                redirect: 'responses'
+              }
+            });
+            await poster.save();
+          }
+        }
+      } catch (notifyErr) {
+        console.warn('⚠️ [ACCEPT] poster notify failed:', notifyErr && notifyErr.message);
+      }
+
       console.log(
         `✅ [ACCEPT] shift=${shift._id} doer=${workerPhone} pay=₹${pay} fee=₹${fee} pending=₹${user.taskFeePending}`
       );
+      broadcastShiftEvent(shift, 'accepted', [workerPhone], true);
 
       // DLT SMS — boon accepted (non-blocking)
       const boonLabel = [shift.brand, shift.role].filter(Boolean).join(' · ') || 'task';
@@ -1545,7 +1994,6 @@ const shiftController = {
         shift.workStatus === 'COMPLETION_PENDING' ||
         shift.workStatus === 'COMPLETED'
       ) {
-
         return res.json({
           success: true,
           message: 'Work already started',
@@ -1615,6 +2063,7 @@ const shiftController = {
         `📍 [ARRIVE] shift=${shift._id} doer=${phone} dist=${distM}m otp=****`
       );
 
+      broadcastShiftEvent(shift, 'arrived', [phone]);
       return res.json({
         success: true,
         message: 'You are at the outlet. Tell this code to the boon poster to start.',
@@ -1623,6 +2072,8 @@ const shiftController = {
           workStatus: shift.workStatus,
           distanceM: distM,
           radiusM,
+          outletLat,
+          outletLng,
           startOtp: otp,
           startOtpExpires: shift.startOtpExpires,
           tellPoster: true
@@ -1723,6 +2174,7 @@ const shiftController = {
       } catch (e) { /* optional */ }
 
       console.log(`▶️ [START] shift=${shift._id} poster=${phone}`);
+      broadcastShiftEvent(shift, 'started');
 
       return res.json({
         success: true,
@@ -1824,6 +2276,7 @@ const shiftController = {
         console.log(`🏁 [CHECKOUT-REQ] shift=${shift._id} worker=${phone} ttlMs=${END_OTP_TTL_MS}`);
       }
 
+      broadcastShiftEvent(shift, 'checkout_requested', [phone]);
       return res.json({
         success: true,
         message:
@@ -1968,6 +2421,7 @@ const shiftController = {
 
       console.log(`✅ [END] shift=${shift._id} worker=${phone} mins=${durationMin}`);
 
+      broadcastShiftEvent(shift, 'completed', [phone]);
       return res.json({
         success: true,
         message: 'Shift successfully completed',
@@ -2043,6 +2497,7 @@ const shiftController = {
       shift.paymentStatus = 'CONFIRMED';
       shift.paymentConfirmedAt = new Date();
       await shift.save();
+      broadcastShiftEvent(shift, 'payment_confirmed', [phone]);
 
       return res.json({
         success: true,
@@ -2058,6 +2513,308 @@ const shiftController = {
     } catch (err) {
       console.error('confirmPayment error:', err);
       return res.status(500).json({ success: false, message: 'Server error confirming payment' });
+    }
+  },
+
+  /**
+   * Poster cancels an accepted worker from their boon (reopens the slot for other doers).
+   * POST /api/shifts/:id/poster-cancel-worker
+   */
+  async posterCancelWorker(req, res) {
+    try {
+      const id = String((req.params && req.params.id) || '').trim();
+      const posterPhone = normalizePhone((req.auth && req.auth.phone) || (req.body && req.body.phone));
+      const targetWorkerPhone = normalizePhone((req.body && req.body.workerPhone) || '');
+      if (!id || posterPhone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Shift ID and poster auth required' });
+      }
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const shift = await Shift.findById(id).catch(() => null);
+      if (!shift) return res.status(404).json({ success: false, message: 'Boon not found' });
+      if (normalizePhone(shift.posterPhone) !== posterPhone) {
+        return res.status(403).json({ success: false, message: 'Only the poster can cancel a worker on this boon' });
+      }
+      if (shift.workStatus === 'COMPLETED') {
+        return res.status(400).json({ success: false, message: 'Completed work cannot be cancelled' });
+      }
+
+      const workers = Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers.slice() : [];
+      const removePhone = targetWorkerPhone || normalizePhone(shift.acceptedBy) || (workers[0] ? normalizePhone(workers[0].phone) : '');
+      if (!removePhone) {
+        return res.status(400).json({ success: false, message: 'No accepted worker on this boon' });
+      }
+
+      const remaining = workers.filter((w) => normalizePhone(w.phone) !== removePhone);
+      shift.acceptedWorkers = remaining;
+      if (remaining.length > 0) {
+        shift.acceptedBy = normalizePhone(remaining[0].phone);
+        shift.acceptedByName = remaining[0].name || '';
+        shift.acceptedAt = remaining[0].acceptedAt || shift.acceptedAt;
+      } else {
+        shift.acceptedBy = null;
+        shift.acceptedByName = '';
+        shift.acceptedAt = null;
+      }
+      shift.status = 'LIVE';
+      shift.active = true;
+      shift.workStatus = 'NONE';
+      shift.doerArrivedAt = null;
+      shift.startOtp = '';
+      shift.startOtpExpires = null;
+      shift.cancelledByPhones = Array.isArray(shift.cancelledByPhones) ? shift.cancelledByPhones : [];
+      if (!shift.cancelledByPhones.includes(removePhone)) {
+        shift.cancelledByPhones.push(removePhone);
+      }
+      shift.markModified('acceptedWorkers');
+      shift.markModified('cancelledByPhones');
+      await shift.save();
+
+      // Notify the cancelled doer
+      try {
+        const doer = await User.findOne({ phone: removePhone });
+        if (doer) {
+          pushUserNotification(doer, {
+            title: 'Booking cancelled by poster',
+            body: `${shift.brand || 'The poster'} cancelled your ${shift.role || 'shift'} booking. You can accept other boons on Home.`,
+            type: 'shift',
+            meta: { shiftId: String(shift._id || '') }
+          });
+          await doer.save();
+        }
+      } catch (_) {}
+
+      // Re-notify other nearby matching doers so the shift gets filled
+      const matchNotify = await notifyMatchingDoers(shift, {
+        reopened: true,
+        excludePhone: removePhone
+      });
+
+      console.log(`🚫 [POSTER-CANCEL-WORKER] shift=${shift._id} poster=${posterPhone} removed=${removePhone} renotified=${matchNotify.notified}`);
+      broadcastShiftEvent(shift, 'poster_cancelled_worker', [removePhone], true);
+      return res.json({
+        success: true,
+        message: 'Worker cancelled. Your boon is live again for other nearby doers.',
+        data: { shiftId: String(shift._id), status: shift.status, notifiedDoers: matchNotify.notified }
+      });
+    } catch (err) {
+      console.error('posterCancelWorker error:', err);
+      return res.status(500).json({ success: false, message: 'Could not cancel worker' });
+    }
+  },
+
+  /**
+   * Poster cancels the entire boon.
+   * POST /api/shifts/:id/poster-cancel
+   */
+  async posterCancelShift(req, res) {
+    try {
+      const id = String((req.params && req.params.id) || '').trim();
+      const posterPhone = normalizePhone((req.auth && req.auth.phone) || (req.body && req.body.phone));
+      if (!id || posterPhone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Shift ID and poster auth required' });
+      }
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const shift = await Shift.findById(id).catch(() => null);
+      if (!shift) return res.status(404).json({ success: false, message: 'Boon not found' });
+      if (normalizePhone(shift.posterPhone) !== posterPhone) {
+        return res.status(403).json({ success: false, message: 'Only the poster can cancel this boon' });
+      }
+      if (shift.workStatus === 'COMPLETED' || shift.workStatus === 'IN_PROGRESS') {
+        return res.status(400).json({ success: false, message: 'Active or completed boon cannot be deleted' });
+      }
+
+      // Enforce 30-minute lock before boon start
+      const startMs = (() => {
+        try {
+          let baseDate = null;
+          if (shift.scheduledFor) {
+            baseDate = new Date(shift.scheduledFor);
+          } else if (shift.date) {
+            const raw = String(shift.date).trim();
+            const now = new Date();
+            if (/^today$/i.test(raw)) {
+              baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+            } else if (/^tomorrow$/i.test(raw)) {
+              baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+            } else {
+              const parsed = Date.parse(raw);
+              if (!Number.isNaN(parsed)) {
+                const pd = new Date(parsed);
+                baseDate = new Date(pd.getFullYear(), pd.getMonth(), pd.getDate());
+              }
+            }
+          }
+          if (!baseDate) return null;
+          const tm = String(shift.startTime || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+          if (!tm) return null;
+          let hh = parseInt(tm[1], 10);
+          const mm = parseInt(tm[2], 10) || 0;
+          const ap = (tm[3] || '').toUpperCase();
+          if (ap === 'PM' && hh < 12) hh += 12;
+          if (ap === 'AM' && hh === 12) hh = 0;
+          baseDate.setHours(hh, mm, 0, 0);
+          return baseDate.getTime();
+        } catch (_) {
+          return null;
+        }
+      })();
+      if (startMs != null && startMs - Date.now() < 30 * 60 * 1000) {
+        return res.status(400).json({
+          success: false,
+          code: 'DELETE_WINDOW_CLOSED',
+          message: 'Boon cannot be deleted within 30 minutes of start time'
+        });
+      }
+
+      const affectedPhones = new Set();
+      (Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers : []).forEach((w) => {
+        const p = normalizePhone(w.phone);
+        if (p.length === 10) affectedPhones.add(p);
+      });
+      const legacy = normalizePhone(shift.acceptedBy);
+      if (legacy.length === 10) affectedPhones.add(legacy);
+
+      const shiftSnapshot = shift.toObject ? shift.toObject() : { ...shift };
+      await Shift.findByIdAndDelete(shift._id);
+
+      for (const p of affectedPhones) {
+        try {
+          const doer = await User.findOne({ phone: p });
+          if (doer) {
+            pushUserNotification(doer, {
+              title: 'Boon deleted by poster',
+              body: `${shiftSnapshot.brand || 'The poster'} deleted the ${shiftSnapshot.role || 'boon'}.`,
+              type: 'shift',
+              meta: { shiftId: String(shiftSnapshot._id || '') }
+            });
+            await doer.save();
+          }
+        } catch (_) {}
+      }
+
+      console.log(`🗑 [POSTER-DELETE-BOON] shift=${shiftSnapshot._id} poster=${posterPhone} notified=${affectedPhones.size}`);
+      broadcastShiftEvent(shiftSnapshot, 'poster_deleted_boon', Array.from(affectedPhones), true);
+      return res.json({
+        success: true,
+        message: 'Boon deleted successfully.',
+        data: { shiftId: String(shiftSnapshot._id), deleted: true }
+      });
+    } catch (err) {
+      console.error('posterCancelShift error:', err);
+      return res.status(500).json({ success: false, message: 'Could not cancel boon' });
+    }
+  },
+
+  /**
+   * Poster (or doer) reports an issue on a shift — shown in Admin Reports.
+   * POST /api/shifts/:id/report
+   */
+  async reportShiftUser(req, res) {
+    try {
+      const id = String((req.params && req.params.id) || '').trim();
+      const reporterPhone = normalizePhone((req.auth && req.auth.phone) || (req.body && req.body.phone));
+      const reason = String((req.body && req.body.reason) || '').trim();
+      const note = String((req.body && req.body.note) || '').trim().slice(0, 600);
+      const targetDoerPhone = normalizePhone((req.body && req.body.doerPhone) || '');
+      if (!id || reporterPhone.length !== 10 || !reason) {
+        return res.status(400).json({ success: false, message: 'Shift ID, auth, and reason are required' });
+      }
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const shift = await Shift.findById(id).catch(() => null);
+      if (!shift) return res.status(404).json({ success: false, message: 'Boon not found' });
+
+      const posterPhone = normalizePhone(shift.posterPhone);
+      const reportedBy = reporterPhone === posterPhone ? 'POSTER' : 'DOER';
+      const workers = Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers : [];
+      const matchedWorker =
+        workers.find((w) => normalizePhone(w.phone) === targetDoerPhone) || workers[0] || null;
+      const doerPhone =
+        targetDoerPhone ||
+        (matchedWorker ? normalizePhone(matchedWorker.phone) : normalizePhone(shift.acceptedBy));
+      const doerName =
+        (matchedWorker && matchedWorker.name) || shift.acceptedByName || 'Doer';
+
+      const doc = await Report.create({
+        shiftId: String(shift._id),
+        brand: shift.brand || '',
+        role: shift.role || '',
+        location: shift.location || '',
+        pay: Number(shift.pay || 0),
+        date: shift.date || '',
+        posterPhone,
+        posterName: shift.posterName || shift.brand || 'Poster',
+        doerPhone,
+        doerName,
+        reportedBy,
+        reason,
+        note,
+        status: 'OPEN'
+      });
+
+      console.log(`🚩 [REPORT] id=${doc._id} shift=${shift._id} by=${reportedBy} reason="${reason}" doer=${doerPhone}`);
+      return res.json({
+        success: true,
+        message: 'Report submitted to Frenvi Admin. Our team will review and contact both parties.',
+        data: doc
+      });
+    } catch (err) {
+      console.error('reportShiftUser error:', err);
+      return res.status(500).json({ success: false, message: 'Could not submit report' });
+    }
+  },
+
+  /**
+   * Admin — list all reports.
+   * GET /api/shifts/admin/reports
+   */
+  async getAdminReports(req, res) {
+    try {
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const rows = await Report.find({}).sort({ createdAt: -1 }).limit(200).lean();
+      return res.json({ success: true, data: rows });
+    } catch (err) {
+      console.error('getAdminReports error:', err);
+      return res.status(500).json({ success: false, message: 'Could not load reports' });
+    }
+  },
+
+  /**
+   * Admin — update report status / admin note.
+   * PATCH /api/shifts/admin/reports/:reportId
+   */
+  async updateAdminReport(req, res) {
+    try {
+      const reportId = String((req.params && req.params.reportId) || '').trim();
+      const status = String((req.body && req.body.status) || '').toUpperCase();
+      const adminNote = req.body && req.body.adminNote != null ? String(req.body.adminNote).trim().slice(0, 600) : undefined;
+      const resolvedBy = String((req.body && req.body.resolvedBy) || 'Frenvi Admin').trim();
+      if (!reportId) return res.status(400).json({ success: false, message: 'Report ID required' });
+      if (!isConnected()) return res.status(503).json({ success: false, message: 'Database offline' });
+
+      const report = await Report.findById(reportId).catch(() => null);
+      if (!report) return res.status(404).json({ success: false, message: 'Report not found' });
+
+      if (['OPEN', 'REVIEWED', 'RESOLVED'].includes(status)) {
+        report.status = status;
+        if (status === 'RESOLVED') {
+          report.resolvedBy = resolvedBy;
+          report.resolvedAt = new Date();
+        }
+      }
+      if (adminNote !== undefined) report.adminNote = adminNote;
+      await report.save();
+      return res.json({ success: true, data: report });
+    } catch (err) {
+      console.error('updateAdminReport error:', err);
+      return res.status(500).json({ success: false, message: 'Could not update report' });
     }
   }
 };

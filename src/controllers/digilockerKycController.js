@@ -165,7 +165,6 @@ async function finalizeFromDocument(session, docResult) {
 
   const gender = normalizeGender(data.gender) || String(data.gender || '').trim().toLowerCase();
 
-
   session.selectedDocumentType = docResult.documentType;
   session.verifiedName = verifiedName;
   session.verifiedDob = dobRaw;

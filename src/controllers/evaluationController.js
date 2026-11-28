@@ -149,7 +149,6 @@ const evaluationController = {
               : targetAssessment && targetAssessment.designationTitle
                 ? [String(targetAssessment.designationTitle)]
                 : [];
-
           targetUser.skillEvaluation = {
             score: totalScore,
             grade,
@@ -164,7 +163,6 @@ const evaluationController = {
             targetUser.assessedDesignationIds = [...new Set(desigIds.filter(Boolean))];
             targetUser.assessedDesignationTitles = [...new Set(desigTitles.filter(Boolean))];
           }
-
           await targetUser.save();
         }
 

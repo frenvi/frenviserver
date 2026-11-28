@@ -6,6 +6,10 @@ const { requireAuth } = require('../middleware/auth');
 // Cashfree browser return — no JWT (payment redirect)
 router.get('/wallet/topup/return', userDataController.topUpReturn);
 
+// Admin Doer Reliability Monitor & Ban controls
+router.get('/admin/doer-monitor', userDataController.getDoerMonitor);
+router.post('/admin/:phone/ban', userDataController.setUserBan);
+
 // All account data requires auth (JWT preferred; phone fallback while ALLOW_PHONE_AUTH=true)
 router.get('/me', requireAuth, userDataController.getMe);
 router.patch('/me', requireAuth, userDataController.updateMe);

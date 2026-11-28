@@ -37,7 +37,6 @@ function normalizeKycGender(raw) {
   return '';
 }
 
-
 function normalizePhone(phone) {
   return String(phone || '').replace(/\D/g, '').slice(-10);
 }

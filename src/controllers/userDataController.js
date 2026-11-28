@@ -58,7 +58,6 @@ function publicUser(user) {
     assessedDesignationTitles: Array.isArray(u.assessedDesignationTitles)
       ? u.assessedDesignationTitles
       : [],
-
     kycStatus: u.kycStatus || 'NEW',
     kycVerified: u.kycStatus === 'VERIFIED',
     aadhaarLast4: u.aadhaarLast4 || '',
@@ -71,7 +70,6 @@ function publicUser(user) {
     underage: isConfirmedUnderage(u),
     kycGender: u.kycGender || '',
     gender: u.kycGender || '',
-
     kycVerifiedAt: u.kycVerifiedAt || null,
     upiId: u.upiId || '',
     city: u.city || 'Hyderabad',
@@ -592,6 +590,7 @@ const userDataController = {
         data: {
           walletBalance: synced.walletBalance,
           credited: synced.credited,
+          cancelled: synced.cancelled || [],
           amount: creditedAmount
         }
       });
@@ -605,7 +604,7 @@ const userDataController = {
   async topUpReturn(req, res) {
     const orderId = String(req.query.order_id || req.query.orderId || '');
     res.set('Content-Type', 'text/html; charset=utf-8');
-    return res.send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment</title>
+    return res.send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Returning…</title>
 <style>
   body{font-family:system-ui,sans-serif;padding:28px 20px;text-align:center;background:#0f172a;color:#fff;min-height:100vh;margin:0;box-sizing:border-box}
   h2{font-size:22px;margin:12px 0 8px}
@@ -613,8 +612,8 @@ const userDataController = {
   .amt{font-size:34px;font-weight:800;margin:18px 0 6px}
 </style></head>
 <body>
-  <h2>Payment done</h2>
-  <p>Updating your Frenvi wallet…</p>
+  <h2>Returning to Frenvi</h2>
+  <p>Checking your payment status…</p>
   <p style="font-size:12px;opacity:.5">Order: ${orderId || '—'}</p>
   <script>
     (function(){
@@ -649,6 +648,17 @@ const userDataController = {
         return res.json({ success: true, data: [] });
       }
       const list = (user.notifications || [])
+        .filter((n) => {
+          const title = String((n && n.title) || '').trim().toLowerCase();
+          const meta = (n && n.meta) || {};
+          const metaPoster = String(meta.posterPhone || '').replace(/\D/g, '').slice(-10);
+          // Always allow poster-facing "somebody accepted your boon" alerts
+          if (n && n.type === 'boon_accepted') return true;
+          // Never show user's own posted boon notifications (in-app or notification bar)
+          if (title === 'your boon is live' || meta.ownPost === true) return false;
+          if (metaPoster && metaPoster === phone) return false;
+          return true;
+        })
         .slice()
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
         .map((n) => ({
@@ -658,7 +668,6 @@ const userDataController = {
           type: n.type,
           unread: !!n.unread,
           meta: n.meta || {},
-
           createdAt: n.createdAt
         }));
       return res.json({ success: true, data: list });
@@ -700,7 +709,6 @@ const userDataController = {
     }
   },
 
-
   async clearNotifications(req, res) {
     try {
       const phone = resolvePhone(req);
@@ -730,12 +738,18 @@ const userDataController = {
       }
 
       let query = { acceptedBy: phone };
-      if (tab === 'cancelled') query.status = 'CANCELLED';
+      if (tab === 'cancelled') {
+        query = {
+          $or: [
+            { acceptedBy: phone, status: 'CANCELLED' },
+            { cancelledByPhones: phone }
+          ]
+        };
+      }
       else if (tab === 'past') query.status = 'FILLED';
       else query.status = { $in: ['FILLED', 'LIVE', 'SCHEDULED'] };
 
       // upcoming = accepted + not completed (FILLED = slots taken, not "work done")
-
       if (tab === 'upcoming') {
         query = {
           acceptedBy: phone,
@@ -757,7 +771,6 @@ const userDataController = {
           workStatus: 'COMPLETED'
         })
           .sort({ completedAt: -1, acceptedAt: -1 })
-
           .limit(50)
           .lean();
       }
@@ -772,7 +785,6 @@ const userDataController = {
             ...safe
           } = s;
           const workStatus = s.workStatus || 'NONE';
-
           return {
             ...safe,
             id: String(s._id),
@@ -802,6 +814,206 @@ const userDataController = {
     } catch (err) {
       console.error('getMyAcceptedShifts error:', err);
       return res.status(500).json({ success: false, message: 'Server error', data: [] });
+    }
+  },
+
+  /**
+   * GET /api/users/admin/doer-monitor
+   * Monitor boons accepted vs completed vs missed/cancelled per doer, plus ban status.
+   */
+  async getDoerMonitor(req, res) {
+    try {
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline', data: [] });
+      }
+      const [users, shifts] = await Promise.all([
+        User.find({ role: 'worker' })
+          .select('phone name verified kycStatus skillEvaluation banType banUntil banReason bannedAt createdAt')
+          .lean(),
+        Shift.find({
+          $or: [
+            { acceptedBy: { $nin: [null, ''] } },
+            { 'acceptedWorkers.0': { $exists: true } },
+            { 'cancelledByPhones.0': { $exists: true } }
+          ]
+        })
+          .select('acceptedBy acceptedWorkers cancelledByPhones workStatus status brand role date startTime pay')
+          .lean()
+      ]);
+
+      const statsByPhone = {};
+      const ensure = (p) => {
+        const clean = normalizePhone(p);
+        if (clean.length !== 10) return null;
+        if (!statsByPhone[clean]) {
+          statsByPhone[clean] = {
+            accepted: 0,
+            completed: 0,
+            inProgress: 0,
+            missed: 0,
+            cancelled: 0
+          };
+        }
+        return statsByPhone[clean];
+      };
+
+      for (const s of shifts) {
+        const workStatus = s.workStatus || 'NONE';
+        const seen = new Set();
+        const addWorker = (p) => {
+          const clean = normalizePhone(p);
+          if (clean.length !== 10 || seen.has(clean)) return;
+          seen.add(clean);
+          const st = ensure(clean);
+          if (!st) return;
+          st.accepted += 1;
+          if (workStatus === 'COMPLETED') st.completed += 1;
+          else if (workStatus === 'IN_PROGRESS' || workStatus === 'COMPLETION_PENDING') st.inProgress += 1;
+          else st.missed += 1;
+        };
+        if (s.acceptedBy) addWorker(s.acceptedBy);
+        if (Array.isArray(s.acceptedWorkers)) {
+          s.acceptedWorkers.forEach((w) => addWorker(w && w.phone));
+        }
+        if (Array.isArray(s.cancelledByPhones)) {
+          s.cancelledByPhones.forEach((p) => {
+            const clean = normalizePhone(p);
+            const st = ensure(clean);
+            if (st) {
+              st.cancelled += 1;
+              if (!seen.has(clean)) st.accepted += 1;
+            }
+          });
+        }
+      }
+
+      const now = Date.now();
+      const rows = users.map((u) => {
+        const phone = normalizePhone(u.phone);
+        const st = statsByPhone[phone] || {
+          accepted: 0,
+          completed: 0,
+          inProgress: 0,
+          missed: 0,
+          cancelled: 0
+        };
+        const notDone = st.missed + st.cancelled;
+        const completionRate = st.accepted > 0 ? Math.round((st.completed / st.accepted) * 100) : 100;
+        let activeBanType = u.banType || 'NONE';
+        if (activeBanType === 'TEMPORARY' && u.banUntil && new Date(u.banUntil).getTime() <= now) {
+          activeBanType = 'NONE';
+        }
+        return {
+          phone,
+          name: u.name || 'Worker',
+          verified: !!u.verified,
+          grade: (u.skillEvaluation && u.skillEvaluation.grade) || '',
+          score: (u.skillEvaluation && (u.skillEvaluation.score || u.skillEvaluation.totalScore)) || null,
+          acceptedCount: st.accepted,
+          completedCount: st.completed,
+          inProgressCount: st.inProgress,
+          missedCount: st.missed,
+          cancelledCount: st.cancelled,
+          notDoneCount: notDone,
+          completionRate,
+          banType: activeBanType,
+          banUntil: activeBanType === 'TEMPORARY' ? u.banUntil : null,
+          banReason: activeBanType !== 'NONE' ? (u.banReason || '') : '',
+          bannedAt: activeBanType !== 'NONE' ? u.bannedAt : null
+        };
+      });
+
+      // Sort: most missed/not-done first, then most accepted
+      rows.sort((a, b) => {
+        if (b.notDoneCount !== a.notDoneCount) return b.notDoneCount - a.notDoneCount;
+        if (b.acceptedCount !== a.acceptedCount) return b.acceptedCount - a.acceptedCount;
+        return a.name.localeCompare(b.name);
+      });
+
+      return res.json({ success: true, data: rows });
+    } catch (err) {
+      console.error('getDoerMonitor error:', err);
+      return res.status(500).json({ success: false, message: 'Server error loading doer monitor', data: [] });
+    }
+  },
+
+  /**
+   * POST /api/users/admin/:phone/ban
+   * Body: { banType: 'TEMPORARY' | 'PERMANENT' | 'NONE', durationDays?: number, reason?: string }
+   */
+  async setUserBan(req, res) {
+    try {
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const phone = normalizePhone(req.params.phone || (req.body && req.body.phone));
+      if (phone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Valid 10-digit phone required' });
+      }
+      const user = await User.findOne({ phone });
+      if (!user) {
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+
+      const rawType = String((req.body && req.body.banType) || 'NONE').toUpperCase();
+      const reason = String((req.body && req.body.reason) || '').trim().slice(0, 200);
+
+      if (rawType === 'TEMPORARY') {
+        const days = Math.max(1, Math.min(365, Math.round(Number(req.body && req.body.durationDays) || 3)));
+        user.banType = 'TEMPORARY';
+        user.banUntil = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+        user.banReason = reason || `Temporary ${days}-day ban for missed boons`;
+        user.bannedAt = new Date();
+        await user.save();
+        return res.json({
+          success: true,
+          message: `Temporarily banned ${user.name || phone} for ${days} day${days === 1 ? '' : 's'}`,
+          data: {
+            phone,
+            banType: user.banType,
+            banUntil: user.banUntil,
+            banReason: user.banReason
+          }
+        });
+      }
+
+      if (rawType === 'PERMANENT') {
+        user.banType = 'PERMANENT';
+        user.banUntil = null;
+        user.banReason = reason || 'Permanently banned by admin for repeated no-shows';
+        user.bannedAt = new Date();
+        await user.save();
+        return res.json({
+          success: true,
+          message: `Permanently banned ${user.name || phone}`,
+          data: {
+            phone,
+            banType: user.banType,
+            banUntil: null,
+            banReason: user.banReason
+          }
+        });
+      }
+
+      // Unban / Remove ban
+      user.banType = 'NONE';
+      user.banUntil = null;
+      user.banReason = '';
+      user.bannedAt = null;
+      await user.save();
+      return res.json({
+        success: true,
+        message: `Removed ban for ${user.name || phone}`,
+        data: {
+          phone,
+          banType: 'NONE',
+          banUntil: null,
+          banReason: ''
+        }
+      });
+    } catch (err) {
+      console.error('setUserBan error:', err);
+      return res.status(500).json({ success: false, message: 'Server error updating ban status' });
     }
   }
 };

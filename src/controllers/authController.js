@@ -118,8 +118,8 @@ const authController = {
         if (!sms.success) {
           smsError = sms.message || 'SMS gateway error';
           console.warn(`📱 [AUTH] SMS failed for +91 ${phone}: ${smsError}`);
-          // Do not proceed with a "fake success" in production — user must get the SMS
-          if (isProd) {
+          // Production: hard-fail unless SMS_RETURN_OTP=true (local debugging override)
+          if (isProd && !cfg.returnOtpInResponse) {
             delete otpStore[phone];
             return res.status(502).json({
               success: false,
@@ -127,10 +127,11 @@ const authController = {
               message: 'Could not send OTP SMS. Please try again in a moment.'
             });
           }
+          console.warn(`📱 [AUTH] SMS failed — OTP for +91 ${phone}: ${generatedOtp} (dev/SMS_RETURN_OTP)`);
         } else {
           console.log(`📱 [AUTH] OTP SMS sent to +91 ${phone}`);
         }
-      } else if (isProd) {
+      } else if (isProd && !cfg.returnOtpInResponse) {
         delete otpStore[phone];
         return res.status(503).json({
           success: false,

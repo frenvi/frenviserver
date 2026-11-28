@@ -328,7 +328,6 @@ function normalizeGender(raw) {
   return '';
 }
 
-
 function normalizeDocument(type, json) {
   if (type === 'AADHAAR') {
     const uid = String(json.uid || '').replace(/x/gi, '');

@@ -28,11 +28,24 @@ const ShiftSchema = new mongoose.Schema(
     location: { type: String, required: true, trim: true },
     lat: { type: Number, default: 17.4326 },
     lng: { type: Number, default: 78.4071 },
+    /** Worker payout (floor from pricing table; poster may raise, never lower) */
     pay: { type: Number, required: true, min: 50 },
     durationHours: { type: Number, default: 6, min: 1, max: 16 },
+    /** Pricing band used for floor: newbie | skilled */
+    skillLevel: {
+      type: String,
+      enum: ['newbie', 'skilled'],
+      default: 'newbie',
+      index: true
+    },
+    feePercent: { type: Number, default: 0, min: 0, max: 100 },
+    /** Total poster charge = worker payout + Frenvi fee */
+    posterPays: { type: Number, default: 0, min: 0 },
+    frenviFee: { type: Number, default: 0, min: 0 },
+    /** Snapshot of pricing floor at post time */
+    payFloor: { type: Number, default: 0, min: 0 },
     /** How many people the poster needs for this boon (1–3). */
     workersNeeded: { type: Number, default: 1, min: 1, max: 3 },
-
     startTime: { type: String, required: true },
     endTime: { type: String, required: true },
     date: { type: String, default: 'Today' },
@@ -50,6 +63,7 @@ const ShiftSchema = new mongoose.Schema(
     /** Poster boost from Responses — ranks higher + re-notifies matching doers */
     boosted: { type: Boolean, default: false, index: true },
     boostedAt: { type: Date, default: null },
+    boostExtraPay: { type: Number, default: 0 },
     urgent: { type: Boolean, default: false },
     status: {
       type: String,
@@ -74,6 +88,7 @@ const ShiftSchema = new mongoose.Schema(
     acceptedBy: { type: String, default: null },
     acceptedByName: { type: String, default: '' },
     acceptedAt: { type: Date, default: null },
+    cancelledByPhones: { type: [String], default: [] },
     /** Acceptances for multi-person posts (up to workersNeeded). */
     acceptedWorkers: {
       type: [
@@ -85,7 +100,6 @@ const ShiftSchema = new mongoose.Schema(
       ],
       default: []
     },
-
     reviewedAt: { type: Date, default: null },
     reviewedBy: { type: String, default: '' },
     rejectReason: { type: String, default: '' },
@@ -100,7 +114,6 @@ const ShiftSchema = new mongoose.Schema(
     workStatus: {
       type: String,
       enum: ['NONE', 'AWAITING_START', 'IN_PROGRESS', 'COMPLETION_PENDING', 'COMPLETED'],
-
       default: 'NONE',
       index: true
     },
@@ -131,7 +144,6 @@ const ShiftSchema = new mongoose.Schema(
       default: ''
     },
     paymentConfirmedAt: { type: Date, default: null }
-
   },
   { timestamps: true }
 );

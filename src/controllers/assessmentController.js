@@ -154,7 +154,6 @@ const assessmentController = {
           assessedDesignationTitles: (user && Array.isArray(user.assessedDesignationTitles))
             ? user.assessedDesignationTitles
             : []
-
         }
       });
     } catch (err) {

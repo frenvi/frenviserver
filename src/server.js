@@ -19,6 +19,8 @@ const shiftRoutes = require('./routes/shiftRoutes');
 const catalogRoutes = require('./routes/catalogRoutes');
 const userRoutes = require('./routes/userRoutes');
 const kycRoutes = require('./routes/kycRoutes');
+const pricingRoutes = require('./routes/pricingRoutes');
+const pricingService = require('./services/pricingService');
 const {
   isConfigured: isCashfreeConfigured,
   getBaseUrl: cashfreeBaseUrl,
@@ -37,6 +39,8 @@ const io = new Server(server, {
   }
 });
 app.set('socketio', io);
+const realtimeBus = require('./services/realtimeBus');
+realtimeBus.setIo(io);
 
 // Global Middleware (10mb so outlet photo data-URIs can reach Cloudinary upload)
 app.use(cors());
@@ -92,6 +96,7 @@ app.use('/api/shifts', shiftRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/kyc', kycRoutes);
+app.use('/api/pricing', pricingRoutes);
 
 function resolvePublicLinks(req) {
   const port = process.env.PORT || 5000;
@@ -159,6 +164,15 @@ app.get('/', (req, res) => {
 io.on('connection', (socket) => {
   console.log(`⚡ [SOCKET] Client connected: ${socket.id}`);
 
+  // Register logged-in user phone room for instant shift/response/OTP UI updates
+  socket.on('register_user', (payload) => {
+    const raw = typeof payload === 'string' ? payload : (payload && payload.phone);
+    const phone = String(raw || '').replace(/\D/g, '').slice(-10);
+    if (phone.length === 10) {
+      socket.join(`user:${phone}`);
+    }
+  });
+
   // Assessor or candidate joins an assessment room
   socket.on('join_assessment', (roomId) => {
     socket.join(roomId);
@@ -202,6 +216,7 @@ const PORT = process.env.PORT || 5000;
 async function startServer() {
   await connectDB();
   await shiftController.seedIfEmpty();
+  await pricingService.seedIfEmpty();
   await authController.seedStaffAccounts();
 
   server.listen(PORT, '0.0.0.0', () => {

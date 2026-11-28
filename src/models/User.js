@@ -75,6 +75,23 @@ const UserSchema = new mongoose.Schema({
     enum: ['worker', 'assessor', 'admin', 'marketing', 'boarding'],
     default: 'worker'
   },
+  banType: {
+    type: String,
+    enum: ['NONE', 'TEMPORARY', 'PERMANENT'],
+    default: 'NONE'
+  },
+  banUntil: {
+    type: Date,
+    default: null
+  },
+  banReason: {
+    type: String,
+    default: ''
+  },
+  bannedAt: {
+    type: Date,
+    default: null
+  },
   assessmentStatus: {
     type: String,
     enum: ['NEW', 'BOOKED', 'IN_PROGRESS', 'COMPLETED', 'REASSESSMENT_PENDING'],
@@ -102,7 +119,6 @@ const UserSchema = new mongoose.Schema({
    */
   assessedDesignationIds: { type: [String], default: [], index: true },
   assessedDesignationTitles: { type: [String], default: [] },
-
   verified: {
     type: Boolean,
     default: false

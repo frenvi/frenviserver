@@ -2,10 +2,35 @@ const User = require('../models/User');
 const { getOrder } = require('./cashfreePg');
 
 const PAID = new Set(['PAID', 'SUCCESS']);
+const TERMINAL_UNPAID = new Set([
+  'EXPIRED',
+  'CANCELLED',
+  'CANCELED',
+  'FAILED',
+  'TERMINATED',
+  'NOT_ATTEMPTED'
+]);
+/** Abandoned Cashfree ACTIVE checkouts older than this are treated as cancelled */
+const ACTIVE_STALE_MS = 5 * 60 * 1000;
 
 function phoneFromOrderId(orderId) {
   const m = String(orderId || '').match(/^frenvi_(\d{10})_/);
   return m ? m[1] : '';
+}
+
+function pendingCreatedAtMs(pending) {
+  if (!pending || !pending.createdAt) return 0;
+  const t = new Date(pending.createdAt).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+async function markPendingTerminal(user, orderId, status) {
+  if (!user || !orderId) return;
+  user.pendingTopups = user.pendingTopups || [];
+  const row = user.pendingTopups.find((t) => t.orderId === orderId);
+  if (!row || row.status === 'PAID') return;
+  row.status = status === 'FAILED' ? 'FAILED' : 'EXPIRED';
+  await user.save();
 }
 
 /**
@@ -101,6 +126,28 @@ async function verifyAndCreditTopup(orderId, phoneHint) {
 
   const status = String(order.orderStatus || '').toUpperCase();
   if (!PAID.has(status)) {
+    let phone = String(phoneHint || '').replace(/\D/g, '').slice(-10);
+    if (phone.length !== 10) phone = phoneFromOrderId(id);
+    let user = phone.length === 10 ? await User.findOne({ phone }) : null;
+    if (!user) user = await User.findOne({ 'pendingTopups.orderId': id });
+    const pending = user && (user.pendingTopups || []).find((t) => t.orderId === id);
+    const ageMs = Date.now() - pendingCreatedAtMs(pending);
+    const staleActive = status === 'ACTIVE' && ageMs > ACTIVE_STALE_MS;
+    const terminal = TERMINAL_UNPAID.has(status) || staleActive;
+
+    if (terminal && user) {
+      await markPendingTerminal(user, id, status === 'FAILED' ? 'FAILED' : 'EXPIRED');
+      return {
+        success: false,
+        code: 'PAYMENT_CANCELLED',
+        message: staleActive
+          ? 'Payment was not completed — checkout expired'
+          : `Payment ${String(order.orderStatus || 'cancelled').toLowerCase()}`,
+        orderStatus: order.orderStatus || (staleActive ? 'EXPIRED' : status),
+        orderId: id
+      };
+    }
+
     return {
       success: false,
       code: 'PAYMENT_PENDING',
@@ -147,18 +194,22 @@ async function verifyAndCreditTopup(orderId, phoneHint) {
  * Re-check all PENDING top-ups for a user (recovers payments that succeeded but never confirmed).
  */
 async function syncPendingTopupsForUser(user) {
-  if (!user) return { credited: [], walletBalance: 0 };
+  if (!user) return { credited: [], cancelled: [], walletBalance: 0 };
   const pending = (user.pendingTopups || []).filter((t) => t.status === 'PENDING');
   const credited = [];
+  const cancelled = [];
   for (const item of pending) {
     const out = await verifyAndCreditTopup(item.orderId, user.phone);
     if (out.success && out.data && (out.data.credited || out.data.alreadyPaid)) {
       credited.push(out.data);
+    } else if (out && out.code === 'PAYMENT_CANCELLED') {
+      cancelled.push({ orderId: item.orderId, orderStatus: out.orderStatus });
     }
   }
   const fresh = await User.findById(user._id).lean();
   return {
     credited,
+    cancelled,
     walletBalance: Number((fresh && fresh.walletBalance) || user.walletBalance) || 0
   };
 }
