@@ -1793,6 +1793,7 @@ const shiftController = {
           boosted: !!s.boosted,
           boostedAt: s.boostedAt || null,
           boostExtraPay: Number(s.boostExtraPay) || 0,
+          posterPays: Number(s.posterPays) || Number(s.pay || 0),
           urgent: !!(s.urgent || s.boosted)
         };
       });
