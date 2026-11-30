@@ -2073,14 +2073,20 @@ const shiftController = {
         if (posterPhone.length === 10 && posterPhone !== workerPhone) {
           const poster = await User.findOne({ phone: posterPhone });
           if (poster) {
+            const posterAmt = Number(shift.posterPays || pay || 0);
+            const priceNote = posterAmt > pay
+              ? `Poster pays ₹${posterAmt.toLocaleString('en-IN')} · Doer gets ₹${pay.toLocaleString('en-IN')}`
+              : `₹${pay.toLocaleString('en-IN')}`;
             pushUserNotification(poster, {
               title: 'Somebody accepted your boon!',
-              body: `${acceptor.name} accepted ${shift.role || 'your boon'} at ${shift.brand || 'your outlet'} (₹${pay}). Tap to view Responses.`,
+              body: `${acceptor.name} accepted ${shift.role || 'your boon'} at ${shift.brand || 'your outlet'} (${priceNote}). Tap to view Responses.`,
               type: 'boon_accepted',
               meta: {
                 shiftId: String(shift._id || ''),
                 doerPhone: workerPhone,
                 doerName: acceptor.name,
+                pay,
+                posterPays: posterAmt,
                 redirect: 'responses'
               }
             });
