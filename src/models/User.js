@@ -19,7 +19,7 @@ const NotificationSchema = new mongoose.Schema(
     body: { type: String, default: '' },
     type: {
       type: String,
-      enum: ['shift', 'pay', 'system', 'review', 'otp'],
+      enum: ['shift', 'pay', 'system', 'review', 'otp', 'boon_accepted'],
       default: 'system'
     },
     unread: { type: Boolean, default: true },
