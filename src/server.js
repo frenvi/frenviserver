@@ -156,9 +156,13 @@ app.get('/', (req, res) => {
     status: 'running',
     service: 'FRENVI Backend API',
     message: 'Backend is running',
+<<<<<<< HEAD
     health: '/api/health',
     code: 'updated-2026-11-30',
     build: 'Post Boon work-phone OTP is included (send-otp + verify-otp)'
+=======
+    health: '/api/health'
+>>>>>>> 34b58b1e4d5b51a1c442e9ae699a058d8b16fc12
   });
 });
 
