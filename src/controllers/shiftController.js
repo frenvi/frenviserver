@@ -191,13 +191,23 @@ function shiftFitsGenderWindow(startTime, endTime, gender) {
   return true;
 }
 
-/** Posters may only publish same-day shifts inside 4:00 AM–10:00 PM. */
-function postingWindowError(startTime, endTime) {
+/** Posters may only publish shifts inside 4:00 AM–10:00 PM, and not in the past for today (IST). */
+function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
   const start = timeLabelToMinutes(startTime);
   const end = timeLabelToMinutes(endTime);
   if (start == null || end == null) return 'Enter a valid start and end time';
   if (start < 4 * 60 || end > 22 * 60 || end <= start) {
     return 'Shifts can only be posted between 4:00 AM and 10:00 PM';
+  }
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const todayIso = istNow.toISOString().slice(0, 10);
+  const iso = String(shiftDateIso || '').trim().slice(0, 10);
+  const isToday = iso ? iso === todayIso : (!dateLabel || /^today$/i.test(String(dateLabel).trim()));
+  if (isToday) {
+    const nowMins = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
+    if (start < nowMins) {
+      return 'You cannot post a boon for a past time today. Pick a current or upcoming time.';
+    }
   }
   return null;
 }
@@ -526,7 +536,7 @@ function validateCreatePayload(body) {
   const dateErr = postingDateError(body.shiftDateIso, body.date);
   if (dateErr) errors.push(dateErr);
   if (body.startTime && body.endTime) {
-    const windowErr = postingWindowError(body.startTime, body.endTime);
+    const windowErr = postingWindowError(body.startTime, body.endTime, body.shiftDateIso, body.date);
     if (windowErr) errors.push(windowErr);
   }
   const pay = Number(body.pay);
@@ -1370,7 +1380,7 @@ const shiftController = {
       textFields.forEach((key) => {
         if (body[key] != null) shift[key] = String(body[key]).trim();
       });
-      const windowErr = postingWindowError(shift.startTime, shift.endTime);
+      const windowErr = postingWindowError(shift.startTime, shift.endTime, shift.shiftDateIso, shift.date);
       if (windowErr) {
         return res.status(400).json({ success: false, message: windowErr });
       }
@@ -2940,6 +2950,58 @@ const shiftController = {
     } catch (err) {
       console.error('updateAdminReport error:', err);
       return res.status(500).json({ success: false, message: 'Could not update report' });
+    }
+  },
+
+  /**
+   * Poster rates a worker after the boon is completed.
+   * POST /api/shifts/:id/rate  { workerPhone, workerName, stars, comment }
+   */
+  async rateShift(req, res) {
+    try {
+      const id = String((req.params && req.params.id) || '').trim();
+      const posterPhone = normalizePhone((req.user && req.user.phone) || '');
+      const workerPhone = normalizePhone((req.body && (req.body.workerPhone || req.body.doerPhone)) || '');
+      const workerName = String((req.body && (req.body.workerName || req.body.doerName)) || '').trim().slice(0, 80);
+      const stars = Math.round(Number(req.body && req.body.stars));
+      const comment = String((req.body && req.body.comment) || '').trim().slice(0, 400);
+
+      if (!id) return res.status(400).json({ success: false, message: 'Shift ID required' });
+      if (!Number.isFinite(stars) || stars < 1 || stars > 5) {
+        return res.status(400).json({ success: false, message: 'Please select a rating between 1 and 5 stars' });
+      }
+      if (!isConnected()) return res.status(503).json({ success: false, message: 'Database offline' });
+
+      const shift = await Shift.findById(id).catch(() => null);
+      if (!shift) return res.status(404).json({ success: false, message: 'Boon not found' });
+      if (posterPhone && normalizePhone(shift.posterPhone) !== posterPhone) {
+        return res.status(403).json({ success: false, message: 'Only the boon poster can rate this worker' });
+      }
+      if (String(shift.workStatus || '').toUpperCase() !== 'COMPLETED') {
+        return res.status(400).json({ success: false, message: 'You can rate only after the boon is completed' });
+      }
+
+      if (!Array.isArray(shift.workerRatings)) shift.workerRatings = [];
+      const idx = shift.workerRatings.findIndex(
+        (r) => normalizePhone(r.workerPhone) === workerPhone
+      );
+      const entry = {
+        workerPhone: workerPhone || normalizePhone(shift.acceptedBy || ''),
+        workerName: workerName || shift.acceptedByName || 'Doer',
+        stars,
+        comment,
+        ratedAt: new Date()
+      };
+      if (idx >= 0) {
+        shift.workerRatings[idx] = entry;
+      } else {
+        shift.workerRatings.push(entry);
+      }
+      await shift.save();
+      return res.json({ success: true, data: shift });
+    } catch (err) {
+      console.error('rateShift error:', err);
+      return res.status(500).json({ success: false, message: 'Could not save rating' });
     }
   }
 };

@@ -27,6 +27,7 @@ router.post('/:id/cancel', requireAuth, shiftController.cancelShift);
 router.post('/:id/poster-cancel-worker', requireAuth, shiftController.posterCancelWorker);
 router.post('/:id/poster-cancel', requireAuth, shiftController.posterCancelShift);
 router.post('/:id/report', requireAuth, shiftController.reportShiftUser);
+router.post('/:id/rate', requireAuth, shiftController.rateShift);
 router.post('/:id/arrive', requireAuth, shiftController.arriveAtShift);
 router.post('/:id/confirm-start', requireAuth, shiftController.confirmStart);
 router.post('/:id/request-checkout', requireAuth, shiftController.requestCheckout);

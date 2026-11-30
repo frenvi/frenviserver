@@ -58,6 +58,15 @@ const ShiftSchema = new mongoose.Schema(
     logoUrl: { type: String, default: 'frenvi_logo.png' },
     outletPhoto: { type: String, default: '' },
     rating: { type: String, default: 'New ★' },
+    workerRatings: [
+      {
+        workerPhone: { type: String, default: '' },
+        workerName: { type: String, default: '' },
+        stars: { type: Number, min: 1, max: 5, required: true },
+        comment: { type: String, default: '' },
+        ratedAt: { type: Date, default: Date.now }
+      }
+    ],
     verifiedOnly: { type: Boolean, default: true },
     minScoreRequired: { type: Number, default: 30 },
     /** Poster boost from Responses — ranks higher + re-notifies matching doers */
