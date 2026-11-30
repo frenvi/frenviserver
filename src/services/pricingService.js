@@ -93,13 +93,10 @@ async function quote(hours, skillLevel, optionalPayout) {
     payout = Math.max(floorPayout, Math.round(Number(optionalPayout)));
   }
 
-  let posterPays = floorPoster;
-  let fee = floorFee;
-  if (payout > floorPayout) {
-    const computed = computeFromPayout(payout, tier.feePercent);
-    posterPays = computed.posterPays;
-    fee = computed.fee;
-  }
+  const tip = Math.max(0, payout - floorPayout);
+  // Tips/extra pay above floor have 0% deduction — 100% goes to the worker
+  const posterPays = floorPoster + tip;
+  const fee = floorFee;
 
   return {
     hours: tier.hours,
@@ -107,6 +104,7 @@ async function quote(hours, skillLevel, optionalPayout) {
     feePercent: tier.feePercent,
     floorPayout,
     payout,
+    tip,
     posterPays,
     frenviFee: fee,
     canIncrease: true,

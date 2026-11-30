@@ -1951,6 +1951,37 @@ const shiftController = {
       if (workers.some((w) => normalizePhone(w && w.phone) === workerPhone) || legacyAcc === workerPhone) {
         return res.status(409).json({ success: false, message: 'You already accepted this shift' });
       }
+
+      // Prevent accepting overlapping boons or boons within a 1-hour gap on the same date
+      const newStart = timeLabelToMinutes(shift.startTime);
+      const newEnd = timeLabelToMinutes(shift.endTime);
+      const newDateKey = String(shift.shiftDateIso || '').trim().slice(0, 10) || String(shift.date || '').trim().toLowerCase();
+      if (newStart != null && newEnd != null) {
+        const myActiveShifts = await Shift.find({
+          _id: { $ne: shift._id },
+          status: { $nin: ['CANCELLED', 'EXPIRED'] },
+          workStatus: { $ne: 'COMPLETED' },
+          $or: [
+            { acceptedBy: workerPhone },
+            { 'acceptedWorkers.phone': workerPhone }
+          ]
+        }).lean();
+        const conflict = myActiveShifts.find((ex) => {
+          const exDateKey = String(ex.shiftDateIso || '').trim().slice(0, 10) || String(ex.date || '').trim().toLowerCase();
+          if (newDateKey && exDateKey && newDateKey !== exDateKey) return false;
+          const exStart = timeLabelToMinutes(ex.startTime);
+          const exEnd = timeLabelToMinutes(ex.endTime);
+          if (exStart == null || exEnd == null) return false;
+          return newStart < exEnd + 60 && newEnd + 60 > exStart;
+        });
+        if (conflict) {
+          return res.status(409).json({
+            success: false,
+            code: 'TIME_CONFLICT',
+            message: `Sir, you already have a boon at the same time (${conflict.startTime} – ${conflict.endTime}). Minimum 1 hour gap is required — you cannot accept this boon.`
+          });
+        }
+      }
       if (workers.length >= needed) {
         shift.status = 'FILLED';
         shift.active = false;
