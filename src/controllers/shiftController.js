@@ -199,6 +199,9 @@ function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
   if (start < 4 * 60 || end > 22 * 60 || end <= start) {
     return 'Shifts can only be posted between 4:00 AM and 10:00 PM';
   }
+  if (end - start < 60) {
+    return 'Minimum 1 hour work required to post a boon (e.g., 4:30 PM – 5:30 PM)';
+  }
   const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
   const todayIso = istNow.toISOString().slice(0, 10);
   const iso = String(shiftDateIso || '').trim().slice(0, 10);
