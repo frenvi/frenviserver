@@ -73,6 +73,8 @@ const ShiftSchema = new mongoose.Schema(
     boosted: { type: Boolean, default: false, index: true },
     boostedAt: { type: Date, default: null },
     boostExtraPay: { type: Number, default: 0 },
+    noShowPenaltyApplied: { type: Boolean, default: false },
+    noShowPenaltyAmount: { type: Number, default: 0 },
     urgent: { type: Boolean, default: false },
     status: {
       type: String,

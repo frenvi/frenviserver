@@ -470,7 +470,7 @@ async function expireFinishedShifts() {
     if (!isConnected()) return;
     const now = Date.now();
     const open = await Shift.find({
-      status: { $in: ['LIVE', 'SCHEDULED'] },
+      status: { $in: ['LIVE', 'SCHEDULED', 'FILLED'] },
       workStatus: { $nin: ['IN_PROGRESS', 'COMPLETION_PENDING', 'COMPLETED'] }
     }).limit(200);
     for (const shift of open) {
@@ -478,6 +478,46 @@ async function expireFinishedShifts() {
       if (endMs != null && now >= endMs) {
         shift.status = 'EXPIRED';
         shift.active = false;
+
+        // If accepted doer(s) did not attend (workStatus === 'NONE'), charge 50% no-show penalty once
+        const ws = String(shift.workStatus || 'NONE').toUpperCase();
+        if (!shift.noShowPenaltyApplied && ws === 'NONE') {
+          const phones = new Set();
+          const p1 = normalizePhone(shift.acceptedBy);
+          if (p1.length === 10) phones.add(p1);
+          (Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers : []).forEach((w) => {
+            const pw = normalizePhone(w && w.phone);
+            if (pw.length === 10) phones.add(pw);
+          });
+          const penalty = Math.round((Number(shift.pay) || 0) * 0.5);
+          if (phones.size > 0 && penalty > 0) {
+            for (const wPhone of phones) {
+              try {
+                const u = await User.findOne({ phone: wPhone });
+                if (!u) continue;
+                u.taskFeePending = (Number(u.taskFeePending) || 0) + penalty;
+                u.walletTransactions = u.walletTransactions || [];
+                u.walletTransactions.unshift({
+                  type: 'penalty',
+                  amount: -penalty,
+                  note: `50% no-show penalty for missed boon at ${shift.brand || 'outlet'}`,
+                  shiftId: String(shift._id || ''),
+                  createdAt: new Date()
+                });
+                pushUserNotification(u, {
+                  title: 'Shift expired — 50% penalty applied',
+                  body: `You did not attend ${shift.role || 'your boon'} at ${shift.brand || 'the outlet'}. A 50% no-show penalty of ₹${penalty.toLocaleString('en-IN')} has been added.`,
+                  type: 'system',
+                  meta: { shiftId: String(shift._id || ''), penalty }
+                });
+                await u.save();
+              } catch (_) {}
+            }
+            shift.noShowPenaltyApplied = true;
+            shift.noShowPenaltyAmount = penalty;
+          }
+        }
+
         await shift.save();
       }
     }
@@ -1968,6 +2008,8 @@ const shiftController = {
           ]
         }).lean();
         const conflict = myActiveShifts.find((ex) => {
+          const exEndMs = getShiftEndMs(ex);
+          if (exEndMs != null && Date.now() >= exEndMs) return false;
           const exDateKey = String(ex.shiftDateIso || '').trim().slice(0, 10) || String(ex.date || '').trim().toLowerCase();
           if (newDateKey && exDateKey && newDateKey !== exDateKey) return false;
           const exStart = timeLabelToMinutes(ex.startTime);
