@@ -540,6 +540,15 @@ const assessmentController = {
   // 8. Instant Assessment Matchmaking
   async startInstant(req, res) {
     try {
+      const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+      const istHour = istNow.getUTCHours();
+      if (istHour < 9 || istHour >= 18) {
+        return res.status(400).json({
+          success: false,
+          code: 'OUTSIDE_VERIFICATION_HOURS',
+          message: 'Verification & instant slots are available only from 9:00 AM to 6:00 PM'
+        });
+      }
       const {
         phone: bodyPhone,
         userName,

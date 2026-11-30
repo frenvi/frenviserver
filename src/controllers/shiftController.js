@@ -191,13 +191,13 @@ function shiftFitsGenderWindow(startTime, endTime, gender) {
   return true;
 }
 
-/** Posters may only publish same-day shifts inside 4:00 AM–11:00 PM. */
+/** Posters may only publish same-day shifts inside 4:00 AM–10:00 PM. */
 function postingWindowError(startTime, endTime) {
   const start = timeLabelToMinutes(startTime);
   const end = timeLabelToMinutes(endTime);
   if (start == null || end == null) return 'Enter a valid start and end time';
-  if (start < 4 * 60 || end > 23 * 60 || end <= start) {
-    return 'Shifts can only be posted between 4:00 AM and 11:00 PM';
+  if (start < 4 * 60 || end > 22 * 60 || end <= start) {
+    return 'Shifts can only be posted between 4:00 AM and 10:00 PM';
   }
   return null;
 }
@@ -376,11 +376,15 @@ async function notifyMatchingDoers(shift, opts = {}) {
       const boostPayNote = addAmount > 0
         ? ` (+₹${addAmount} boost · ₹${Number(shift.pay || 0).toLocaleString('en-IN')})`
         : '';
+      const hoursNum = Number(shift.durationHours || shift.hours || 0);
+      const hoursLabel = hoursNum > 0
+        ? `${hoursNum} hr${hoursNum === 1 ? '' : 's'}`
+        : '';
       const body = boosted
-        ? `${brandLabel} boosted a ${roleLabel} boon${boostPayNote} (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
+        ? `${brandLabel} boosted a ${roleLabel} boon${boostPayNote} (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
         : reopened
-          ? `${brandLabel}'s ${roleLabel} boon is open again (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
-          : `${brandLabel} posted a ${roleLabel} boon (${distLabel}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to apply.`;
+          ? `${brandLabel}'s ${roleLabel} boon is open again (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
+          : `${brandLabel} posted a ${roleLabel} boon (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to apply.`;
 
       pushUserNotification(u, {
         title,
@@ -394,7 +398,8 @@ async function notifyMatchingDoers(shift, opts = {}) {
           brand: brandLabel,
           location: String(shift.location || ''),
           pay: Number(shift.pay || 0),
-          hours: Number(shift.hours || 0),
+          boostExtraPay: Number(shift.boostExtraPay || 0),
+          hours: hoursNum,
           startTime: String(shift.startTime || ''),
           endTime: String(shift.endTime || ''),
           isNewBoon: true,
@@ -419,6 +424,53 @@ async function notifyPosterBoonLive() {
   return;
 }
 
+/** Compute the exact end timestamp (ms) of a shift in IST (UTC+5:30). */
+function getShiftEndMs(shift) {
+  if (!shift) return null;
+  const endMins = timeLabelToMinutes(shift.endTime);
+  if (endMins == null) return null;
+  let dateIso = String(shift.shiftDateIso || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+    const raw = String(shift.date || '').trim();
+    const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    if (/^today$/i.test(raw)) {
+      dateIso = istNow.toISOString().slice(0, 10);
+    } else if (/^tomorrow$/i.test(raw)) {
+      dateIso = new Date(istNow.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    } else if (raw) {
+      const parsed = Date.parse(raw);
+      if (!Number.isNaN(parsed)) {
+        dateIso = new Date(parsed + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      }
+    }
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return null;
+  const [y, m, d] = dateIso.split('-').map(Number);
+  const hh = Math.floor(endMins / 60);
+  const mm = endMins % 60;
+  // Convert IST wall-clock to UTC ms
+  return Date.UTC(y, m - 1, d, hh, mm, 0, 0) - 5.5 * 60 * 60 * 1000;
+}
+
+async function expireFinishedShifts() {
+  try {
+    if (!isConnected()) return;
+    const now = Date.now();
+    const open = await Shift.find({
+      status: { $in: ['LIVE', 'SCHEDULED'] },
+      workStatus: { $nin: ['IN_PROGRESS', 'COMPLETION_PENDING', 'COMPLETED'] }
+    }).limit(200);
+    for (const shift of open) {
+      const endMs = getShiftEndMs(shift);
+      if (endMs != null && now >= endMs) {
+        shift.status = 'EXPIRED';
+        shift.active = false;
+        await shift.save();
+      }
+    }
+  } catch (e) { /* ignore */ }
+}
+
 async function promoteScheduledShifts() {
   try {
     if (!isConnected()) return;
@@ -433,7 +485,33 @@ async function promoteScheduledShifts() {
       await notifyPosterBoonLive(shift);
       await notifyMatchingDoers(shift);
     }
+    await expireFinishedShifts();
   } catch (e) { /* ignore */ }
+}
+
+/** Posters may only publish boons for today or tomorrow (IST). */
+function postingDateError(shiftDateIso, dateLabel) {
+  const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const todayIso = istNow.toISOString().slice(0, 10);
+  const istTmr = new Date(istNow.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowIso = istTmr.toISOString().slice(0, 10);
+  const iso = String(shiftDateIso || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    if (iso !== todayIso && iso !== tomorrowIso) {
+      return 'Boons can only be posted for today or tomorrow';
+    }
+    return null;
+  }
+  const raw = String(dateLabel || '').trim();
+  if (!raw || /^(today|tomorrow)$/i.test(raw)) return null;
+  const parsed = Date.parse(raw);
+  if (!Number.isNaN(parsed)) {
+    const parsedIso = new Date(parsed + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (parsedIso !== todayIso && parsedIso !== tomorrowIso) {
+      return 'Boons can only be posted for today or tomorrow';
+    }
+  }
+  return null;
 }
 
 function validateCreatePayload(body) {
@@ -445,6 +523,8 @@ function validateCreatePayload(body) {
   if (!body.location || String(body.location).trim().length < 3) errors.push('Location is required');
   if (!body.startTime) errors.push('Start time is required');
   if (!body.endTime) errors.push('End time is required');
+  const dateErr = postingDateError(body.shiftDateIso, body.date);
+  if (dateErr) errors.push(dateErr);
   if (body.startTime && body.endTime) {
     const windowErr = postingWindowError(body.startTime, body.endTime);
     if (windowErr) errors.push(windowErr);
@@ -1541,9 +1621,26 @@ const shiftController = {
 
       const rawAdd = req.body && (req.body.addAmount != null ? req.body.addAmount : req.body.boostAmount);
       const addAmount = Math.max(0, Math.round(Number(rawAdd) || 0));
+      const MAX_BOOST_EXTRA = 999;
+      const existingBoost = Math.max(0, Math.round(Number(shift.boostExtraPay || 0)));
+      if (addAmount > MAX_BOOST_EXTRA) {
+        return res.status(400).json({
+          success: false,
+          message: `Boost amount can be up to ₹${MAX_BOOST_EXTRA} only`
+        });
+      }
+      if (existingBoost + addAmount > MAX_BOOST_EXTRA) {
+        const remaining = Math.max(0, MAX_BOOST_EXTRA - existingBoost);
+        return res.status(400).json({
+          success: false,
+          message: remaining > 0
+            ? `Total boost can be up to ₹${MAX_BOOST_EXTRA} only (₹${remaining} remaining)`
+            : `This boon already reached the ₹${MAX_BOOST_EXTRA} boost limit`
+        });
+      }
       if (addAmount > 0) {
         shift.pay = Math.round(Number(shift.pay || 0)) + addAmount;
-        shift.boostExtraPay = Math.round(Number(shift.boostExtraPay || 0)) + addAmount;
+        shift.boostExtraPay = existingBoost + addAmount;
         if (shift.posterPays != null) {
           shift.posterPays = Math.round(Number(shift.posterPays || 0)) + addAmount;
         }
@@ -1803,6 +1900,15 @@ const shiftController = {
       }
       if (shift.status === 'FILLED') {
         return res.status(409).json({ success: false, message: 'Shift already filled' });
+      }
+      const endMs = getShiftEndMs(shift);
+      if (shift.status === 'EXPIRED' || (endMs != null && Date.now() >= endMs)) {
+        if (shift.status !== 'EXPIRED') {
+          shift.status = 'EXPIRED';
+          shift.active = false;
+          await shift.save();
+        }
+        return res.status(409).json({ success: false, message: 'This boon has expired' });
       }
 
       const workerGender = normalizeGender(user.kycGender);
