@@ -296,7 +296,26 @@ const assessmentController = {
           .map(k => k.split(':')[1]);
       }
 
-      const slotsWithAvailability = allSlots.map(s => ({
+      const now = new Date();
+      const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+      const slotToMinutes = (slot) => {
+        const m = String(slot.id || '').match(/^slot_(\d{2})(\d{2})$/);
+        if (!m) return null;
+        return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+      };
+
+      const upcomingSlots = allSlots.filter((s) => {
+        if (date < todayIso) return false;
+        if (date === todayIso) {
+          const mins = slotToMinutes(s);
+          if (mins != null && mins < nowMinutes) return false;
+        }
+        return true;
+      });
+
+      const slotsWithAvailability = upcomingSlots.map(s => ({
         ...s,
         duration: '15 mins (+ 15 min buffer)',
         available: !bookedSlotIds.includes(s.id)
