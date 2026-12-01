@@ -558,7 +558,7 @@ const digilockerKycController = {
       }
 
       const verificationId = makeVerificationId('frenvi_dl');
-      const origin = getPublicApiOrigin();
+      const origin = getPublicApiOrigin(req);
       const redirectUrl = origin
         ? `${origin}/api/kyc/digilocker/callback?verification_id=${encodeURIComponent(verificationId)}&phone=${encodeURIComponent(phone)}`
         : '';

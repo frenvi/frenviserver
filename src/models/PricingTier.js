@@ -6,7 +6,7 @@ const mongoose = require('mongoose');
  */
 const PricingTierSchema = new mongoose.Schema(
   {
-    hours: { type: Number, required: true, unique: true, min: 1, max: 16 },
+    hours: { type: Number, required: true, unique: true, min: 1, max: 9 },
     feePercent: { type: Number, required: true, min: 0, max: 100 },
     newbiePayout: { type: Number, required: true, min: 0 },
     skilledPayout: { type: Number, required: true, min: 0 },

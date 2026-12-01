@@ -30,7 +30,7 @@ const ShiftSchema = new mongoose.Schema(
     lng: { type: Number, default: 78.4071 },
     /** Worker payout (floor from pricing table; poster may raise, never lower) */
     pay: { type: Number, required: true, min: 50 },
-    durationHours: { type: Number, default: 6, min: 1, max: 16 },
+    durationHours: { type: Number, default: 6, min: 1, max: 9 },
     /** Pricing band used for floor: newbie | skilled */
     skillLevel: {
       type: String,

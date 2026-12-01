@@ -191,6 +191,9 @@ function shiftFitsGenderWindow(startTime, endTime, gender) {
   return true;
 }
 
+/** Longest allowed boon (work span). Keep in sync with the app's post-shift.js and Shift model. */
+const MAX_BOON_HOURS = 9;
+
 /** Posters may only publish shifts inside 4:00 AM–10:00 PM, and not in the past for today (IST). */
 function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
   const start = timeLabelToMinutes(startTime);
@@ -201,6 +204,9 @@ function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
   }
   if (end - start < 60) {
     return 'Minimum 1 hour work required to post a boon (e.g., 4:30 PM – 5:30 PM)';
+  }
+  if (end - start > MAX_BOON_HOURS * 60) {
+    return `Maximum ${MAX_BOON_HOURS} hours per boon. Pick an end time within ${MAX_BOON_HOURS} hours of the start time.`;
   }
   const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
   const todayIso = istNow.toISOString().slice(0, 10);
@@ -590,7 +596,7 @@ function validateCreatePayload(body) {
 }
 
 async function resolvePricingForPost(body, pay) {
-  const durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || 6));
+  const durationHours = Math.max(1, Math.min(MAX_BOON_HOURS, Number(body.durationHours) || 6));
   const skillLevel = pricingService.normalizeSkill(body.skillLevel || body.skill || 'newbie');
   const quote = await pricingService.quote(durationHours, skillLevel, pay);
   if (Number(pay) < quote.floorPayout) {
@@ -1246,7 +1252,7 @@ const shiftController = {
         if (body[key] != null) shift[key] = String(body[key]).trim();
       });
       if (body.durationHours != null) {
-        shift.durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || shift.durationHours));
+        shift.durationHours = Math.max(1, Math.min(MAX_BOON_HOURS, Number(body.durationHours) || shift.durationHours));
       }
       if (body.skillLevel != null) {
         shift.skillLevel = pricingService.normalizeSkill(body.skillLevel);
@@ -1428,7 +1434,7 @@ const shiftController = {
         return res.status(400).json({ success: false, message: windowErr });
       }
       if (body.durationHours != null) {
-        shift.durationHours = Math.max(1, Math.min(16, Number(body.durationHours) || shift.durationHours));
+        shift.durationHours = Math.max(1, Math.min(MAX_BOON_HOURS, Number(body.durationHours) || shift.durationHours));
       }
       if (body.skillLevel != null) {
         shift.skillLevel = pricingService.normalizeSkill(body.skillLevel);

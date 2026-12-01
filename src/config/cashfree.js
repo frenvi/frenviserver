@@ -49,12 +49,19 @@ function getMinAge() {
  * Public HTTPS origin for DigiLocker redirect_url + webhooks.
  * Example: https://api.yourdomain.com
  */
-function getPublicApiOrigin() {
+function getPublicApiOrigin(req) {
   const raw = String(process.env.PUBLIC_API_BASE_URL || process.env.API_PUBLIC_URL || '').replace(
     /\/$/,
     ''
   );
   if (/^https:\/\//i.test(raw)) return raw;
+  if (req && req.headers) {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (host && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+      return `https://${host}`;
+    }
+  }
+  if (!isSandbox()) return 'https://api.frenvi.co';
   return '';
 }
 
