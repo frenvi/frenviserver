@@ -32,6 +32,7 @@ function broadcastShiftEvent(shift, eventType, extraPhones = [], refreshGlobal =
 }
 const { isConnected } = require('../config/db');
 const { isConfirmedUnderage, MINOR_MESSAGE } = require('../utils/ageFromDob');
+const { indiaLocationError } = require('../utils/geoIndia');
 const {
   uploadOutletPhoto,
   resolveShiftImage,
@@ -41,6 +42,47 @@ const {
 } = require('../services/cloudinaryMedia');
 const { sendBoonAccepted } = require('../services/smsService');
 const pricingService = require('../services/pricingService');
+
+/** Poster free-cancel window ends 30 minutes before start; after that → ₹50 outstanding */
+const POSTER_CANCEL_GRACE_MS = 30 * 60 * 1000;
+const POSTER_LATE_CANCEL_FEE = 50;
+
+function shiftStartMsFromDoc(shift) {
+  try {
+    let baseDate = null;
+    if (shift.scheduledFor) {
+      baseDate = new Date(shift.scheduledFor);
+    } else if (shift.date) {
+      const raw = String(shift.date).trim();
+      const now = new Date();
+      if (/^today$/i.test(raw)) {
+        baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      } else if (/^tomorrow$/i.test(raw)) {
+        baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      } else {
+        const parsed = Date.parse(raw);
+        if (!Number.isNaN(parsed)) {
+          const pd = new Date(parsed);
+          baseDate = new Date(pd.getFullYear(), pd.getMonth(), pd.getDate());
+        }
+      }
+    }
+    if (!baseDate) return null;
+    const tm = String(shift.startTime || '')
+      .trim()
+      .match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!tm) return null;
+    let hh = parseInt(tm[1], 10);
+    const mm = parseInt(tm[2], 10) || 0;
+    const ap = (tm[3] || '').toUpperCase();
+    if (ap === 'PM' && hh < 12) hh += 12;
+    if (ap === 'AM' && hh === 12) hh = 0;
+    baseDate.setHours(hh, mm, 0, 0);
+    return baseDate.getTime();
+  } catch (_) {
+    return null;
+  }
+}
 
 const END_OTP_TTL_MS = Math.max(
   5 * 60 * 1000,
@@ -592,6 +634,8 @@ function validateCreatePayload(body) {
   if (!Number.isFinite(pay) || pay < 50) errors.push('Pay must be at least ₹50');
   const phone = normalizePhone(body.posterPhone || body.phone);
   if (phone.length !== 10) errors.push('Valid poster phone is required');
+  const indiaErr = indiaLocationError(body.lat, body.lng, { required: true });
+  if (indiaErr) errors.push(indiaErr);
   return { errors, phone, pay };
 }
 
@@ -892,6 +936,22 @@ const shiftController = {
       const { errors, phone, pay } = validateCreatePayload(body);
       if (errors.length) {
         return res.status(400).json({ success: false, message: errors[0], errors });
+      }
+
+      if (isConnected()) {
+        const posterUser = await User.findOne({ phone });
+        const posterDue = Number(posterUser && posterUser.posterPenaltyPending) || 0;
+        if (posterDue > 0) {
+          return res.status(402).json({
+            success: false,
+            code: 'POSTER_PENALTY_DUE',
+            message: `Pay ₹${posterDue} outstanding (late cancellation) in Wallet before posting another boon`,
+            data: {
+              posterPenaltyPending: posterDue,
+              walletBalance: Number(posterUser.walletBalance) || 0
+            }
+          });
+        }
       }
 
       let pricing;
@@ -1283,6 +1343,10 @@ const shiftController = {
       }
       if (body.lat != null && Number.isFinite(Number(body.lat))) shift.lat = Number(body.lat);
       if (body.lng != null && Number.isFinite(Number(body.lng))) shift.lng = Number(body.lng);
+      const adminIndiaErr = indiaLocationError(shift.lat, shift.lng, { required: true });
+      if (adminIndiaErr) {
+        return res.status(400).json({ success: false, message: adminIndiaErr });
+      }
       shift.reviewedBy = reviewer;
       shift.reviewedAt = new Date();
       await shift.save();
@@ -1424,11 +1488,41 @@ const shiftController = {
         'shiftDateIso',
         'description',
         'workPhone',
-        'posterName'
+        'posterName',
+        'industryId',
+        'industryTitle',
+        'designationId'
       ];
       textFields.forEach((key) => {
         if (body[key] != null) shift[key] = String(body[key]).trim();
       });
+      if (Array.isArray(body.categoryIds)) {
+        shift.categoryIds = body.categoryIds.map((x) => String(x).trim()).filter(Boolean);
+      }
+      if (Array.isArray(body.categories)) {
+        shift.categories = body.categories;
+      }
+      if (body.industryId) {
+        shift.category = body.category || industryToLegacyCategory(body.industryId);
+      }
+      if (body.workersNeeded != null) {
+        shift.workersNeeded = Math.max(1, Math.min(3, Number(body.workersNeeded) || 1));
+      }
+      if (body.outletPhoto != null && String(body.outletPhoto).trim()) {
+        let outletPhoto = String(body.outletPhoto).trim();
+        if (outletPhoto.startsWith('data:') && isCloudinaryConfigured()) {
+          try {
+            const uploaded = await uploadOutletPhoto(outletPhoto, shift.brand || 'outlet');
+            outletPhoto = uploaded.url;
+          } catch (e) {
+            console.warn('Edit outlet photo upload failed:', e && e.message);
+            outletPhoto = outletPhoto.slice(0, 900000);
+          }
+        } else if (outletPhoto.startsWith('data:')) {
+          outletPhoto = outletPhoto.slice(0, 900000);
+        }
+        shift.outletPhoto = outletPhoto;
+      }
       const windowErr = postingWindowError(shift.startTime, shift.endTime, shift.shiftDateIso, shift.date);
       if (windowErr) {
         return res.status(400).json({ success: false, message: windowErr });
@@ -1439,14 +1533,20 @@ const shiftController = {
       if (body.skillLevel != null) {
         shift.skillLevel = pricingService.normalizeSkill(body.skillLevel);
       }
-      if (body.pay != null || body.skillLevel != null || body.durationHours != null) {
+      if (body.pay != null || body.skillLevel != null || body.durationHours != null || body.posterPays != null) {
         try {
+          const payInput =
+            body.pay != null
+              ? Number(body.pay)
+              : body.posterPays != null
+                ? Number(body.posterPays)
+                : Number(shift.pay);
           const pricing = await resolvePricingForPost(
             {
               durationHours: shift.durationHours,
               skillLevel: shift.skillLevel || 'newbie'
             },
-            body.pay != null ? Number(body.pay) : Number(shift.pay)
+            payInput
           );
           shift.pay = pricing.pay;
           shift.payFloor = pricing.payFloor;
@@ -1465,6 +1565,10 @@ const shiftController = {
       }
       if (body.lat != null && Number.isFinite(Number(body.lat))) shift.lat = Number(body.lat);
       if (body.lng != null && Number.isFinite(Number(body.lng))) shift.lng = Number(body.lng);
+      const editIndiaErr = indiaLocationError(shift.lat, shift.lng, { required: true });
+      if (editIndiaErr) {
+        return res.status(400).json({ success: false, message: editIndiaErr });
+      }
 
       const resubmit = body.resubmit !== false;
       if (resubmit) {
@@ -1855,7 +1959,8 @@ const shiftController = {
 
   /**
    * POST /api/shifts/accept
-   * Requires Aadhaar KYC + skill assessment. Charges 5% task fee into pending wallet fees.
+   * Requires Aadhaar KYC + skill assessment.
+   * Charges Hours→Fee% task fee (from pricing table / shift.feePercent) into pending wallet fees.
    * If pending fees already reached ₹100, worker must settle before accepting more.
    */
   async acceptShift(req, res) {
@@ -2039,15 +2144,18 @@ const shiftController = {
       }
 
       const pay = Number(shift.pay) || 0;
-      const fee = Math.max(1, Math.round(pay * 0.05));
+      const feeQuote = await pricingService.acceptanceFeeForShift(shift);
+      const fee = feeQuote.fee;
+      const feePercent = feeQuote.feePercent;
       if (pendingFees + fee > FEE_LIMIT) {
         return res.status(402).json({
           success: false,
           code: 'FEE_LIMIT_REACHED',
-          message: `This task fee (₹${fee}) would exceed the ₹${FEE_LIMIT} pending limit. Pay ₹${pendingFees} in wallet first.`,
+          message: `This task fee (₹${fee}, ${feePercent}%) would exceed the ₹${FEE_LIMIT} pending limit. Pay ₹${pendingFees} in wallet first.`,
           data: {
             taskFeePending: pendingFees,
             nextFee: fee,
+            feePercent,
             feeLimit: FEE_LIMIT,
             walletBalance: Number(user.walletBalance) || 0
           }
@@ -2089,7 +2197,7 @@ const shiftController = {
           amount: -fee,
           hours: 0,
           paidAt: new Date(),
-          note: `5% acceptance fee for ${shift.brand || 'task'} (₹${pay})`
+          note: `${feePercent}% acceptance fee for ${shift.brand || 'task'} (₹${pay}, ${feeQuote.hours}h)`
         });
       } else {
         user.taskFeePending = pendingFees + fee;
@@ -2101,14 +2209,14 @@ const shiftController = {
           amount: -fee,
           hours: 0,
           paidAt: new Date(),
-          note: `5% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'}`
+          note: `${feePercent}% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'} (${feeQuote.hours}h)`
         });
       }
 
       user.notifications = user.notifications || [];
       user.notifications.unshift({
         title: `Task confirmed — ${shift.brand || 'Outlet'}`,
-        body: `${shift.role || 'Shift'} · ₹${pay} · fee ₹${fee} (5%)${paidFromWallet ? ' paid from wallet' : ' added to pending fees'}`,
+        body: `${shift.role || 'Shift'} · ₹${pay} · fee ₹${fee} (${feePercent}%)${paidFromWallet ? ' paid from wallet' : ' added to pending fees'}`,
         type: 'shift',
         unread: true,
         createdAt: new Date()
@@ -2160,14 +2268,15 @@ const shiftController = {
       return res.json({
         success: true,
         message: paidFromWallet
-          ? `Task accepted. ₹${fee} (5%) fee deducted from wallet.`
-          : `Task accepted. ₹${fee} (5%) fee added to pending (pay by ₹${FEE_LIMIT} limit).`,
+          ? `Task accepted. ₹${fee} (${feePercent}%) fee deducted from wallet.`
+          : `Task accepted. ₹${fee} (${feePercent}%) fee added to pending (pay by ₹${FEE_LIMIT} limit).`,
         data: {
           shift: shift.toObject ? shift.toObject() : shift,
           acceptedAt: new Date(),
           status: 'CONFIRMED',
           fee,
-          feePercent: 5,
+          feePercent,
+          hours: feeQuote.hours,
           feePaidFromWallet: paidFromWallet,
           feeAddedToPending: addedToPending,
           taskFeePending: Number(user.taskFeePending) || 0,
@@ -2851,47 +2960,49 @@ const shiftController = {
         return res.status(400).json({ success: false, message: 'Active or completed boon cannot be deleted' });
       }
 
-      // Enforce 30-minute lock before boon start
-      const startMs = (() => {
-        try {
-          let baseDate = null;
-          if (shift.scheduledFor) {
-            baseDate = new Date(shift.scheduledFor);
-          } else if (shift.date) {
-            const raw = String(shift.date).trim();
-            const now = new Date();
-            if (/^today$/i.test(raw)) {
-              baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            } else if (/^tomorrow$/i.test(raw)) {
-              baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-            } else {
-              const parsed = Date.parse(raw);
-              if (!Number.isNaN(parsed)) {
-                const pd = new Date(parsed);
-                baseDate = new Date(pd.getFullYear(), pd.getMonth(), pd.getDate());
-              }
+      // Free cancel until 30 mins before start; after that → ₹50 outstanding (must pay before next post)
+      const startMs = shiftStartMsFromDoc(shift);
+      const lateCancel =
+        startMs != null && startMs - Date.now() < POSTER_CANCEL_GRACE_MS;
+      let lateFee = 0;
+      let posterPenaltyPending = 0;
+
+      if (lateCancel) {
+        lateFee = POSTER_LATE_CANCEL_FEE;
+        const poster = await User.findOne({ phone: posterPhone });
+        if (poster) {
+          poster.posterPenaltyPending = (Number(poster.posterPenaltyPending) || 0) + lateFee;
+          poster.walletTransactions = poster.walletTransactions || [];
+          poster.walletTransactions.unshift({
+            type: 'penalty',
+            amount: -lateFee,
+            note: `Late cancellation charge (after 30‑min grace) · ${shift.brand || 'boon'}`,
+            shiftId: String(shift._id || ''),
+            createdAt: new Date()
+          });
+          poster.payouts = poster.payouts || [];
+          poster.payouts.unshift({
+            shiftId: String(shift._id || ''),
+            brand: 'Frenvi',
+            role: 'Late cancellation',
+            amount: -lateFee,
+            hours: 0,
+            paidAt: new Date(),
+            note: `Outstanding −₹${lateFee} · cancel after grace · ${shift.brand || 'boon'}`
+          });
+          pushUserNotification(poster, {
+            title: `₹${lateFee} late cancellation charge`,
+            body: `You cancelled after the 30‑min grace. Pay ₹${lateFee} in Wallet before posting another boon.`,
+            type: 'pay',
+            meta: {
+              shiftId: String(shift._id || ''),
+              penalty: lateFee,
+              redirect: 'wallet'
             }
-          }
-          if (!baseDate) return null;
-          const tm = String(shift.startTime || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-          if (!tm) return null;
-          let hh = parseInt(tm[1], 10);
-          const mm = parseInt(tm[2], 10) || 0;
-          const ap = (tm[3] || '').toUpperCase();
-          if (ap === 'PM' && hh < 12) hh += 12;
-          if (ap === 'AM' && hh === 12) hh = 0;
-          baseDate.setHours(hh, mm, 0, 0);
-          return baseDate.getTime();
-        } catch (_) {
-          return null;
+          });
+          await poster.save();
+          posterPenaltyPending = Number(poster.posterPenaltyPending) || lateFee;
         }
-      })();
-      if (startMs != null && startMs - Date.now() < 30 * 60 * 1000) {
-        return res.status(400).json({
-          success: false,
-          code: 'DELETE_WINDOW_CLOSED',
-          message: 'Boon cannot be deleted within 30 minutes of start time'
-        });
       }
 
       const affectedPhones = new Set();
@@ -2920,12 +3031,22 @@ const shiftController = {
         } catch (_) {}
       }
 
-      console.log(`🗑 [POSTER-DELETE-BOON] shift=${shiftSnapshot._id} poster=${posterPhone} notified=${affectedPhones.size}`);
+      console.log(
+        `🗑 [POSTER-DELETE-BOON] shift=${shiftSnapshot._id} poster=${posterPhone} lateFee=₹${lateFee} notified=${affectedPhones.size}`
+      );
       broadcastShiftEvent(shiftSnapshot, 'poster_deleted_boon', Array.from(affectedPhones), true);
       return res.json({
         success: true,
-        message: 'Boon deleted successfully.',
-        data: { shiftId: String(shiftSnapshot._id), deleted: true }
+        message: lateFee
+          ? `Boon deleted. ₹${lateFee} late cancellation is due in Wallet — pay it before posting again.`
+          : 'Boon deleted successfully.',
+        data: {
+          shiftId: String(shiftSnapshot._id),
+          deleted: true,
+          lateCancel: !!lateFee,
+          lateCancelFee: lateFee,
+          posterPenaltyPending
+        }
       });
     } catch (err) {
       console.error('posterCancelShift error:', err);

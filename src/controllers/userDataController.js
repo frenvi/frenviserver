@@ -82,6 +82,7 @@ function publicUser(user) {
     userTypeId: u.userTypeId || '',
     walletBalance: Number(u.walletBalance) || 0,
     taskFeePending: Number(u.taskFeePending) || 0,
+    posterPenaltyPending: Number(u.posterPenaltyPending) || 0,
     feeLimit: 100
   };
 }
@@ -268,6 +269,8 @@ const userDataController = {
       );
 
       const taskFeePending = Number(user.taskFeePending) || 0;
+      const posterPenaltyPending = Number(user.posterPenaltyPending) || 0;
+      const outstandingDue = taskFeePending + posterPenaltyPending;
       return res.json({
         success: true,
         data: {
@@ -282,6 +285,9 @@ const userDataController = {
           allCount,
           upiId: user.upiId || '',
           taskFeePending,
+          posterPenaltyPending,
+          outstandingDue,
+          postBlocked: posterPenaltyPending > 0,
           feeLimit: 100,
           feeBlocked: taskFeePending >= 100,
           payouts: recent,
@@ -304,7 +310,7 @@ const userDataController = {
 
   /**
    * POST /api/users/wallet/settle-fees
-   * Pay pending 5% task fees from wallet balance (required when pending >= ₹100).
+   * Pay pending task fees + poster late-cancel outstanding from wallet balance.
    */
   async settleTaskFees(req, res) {
     try {
@@ -320,12 +326,19 @@ const userDataController = {
         return res.status(404).json({ success: false, message: 'User not found' });
       }
 
-      const pending = Number(user.taskFeePending) || 0;
+      const taskPending = Number(user.taskFeePending) || 0;
+      const posterPending = Number(user.posterPenaltyPending) || 0;
+      const pending = taskPending + posterPending;
       if (pending <= 0) {
         return res.json({
           success: true,
-          message: 'No pending task fees',
-          data: { taskFeePending: 0, walletBalance: Number(user.walletBalance) || 0 }
+          message: 'No outstanding balance',
+          data: {
+            taskFeePending: 0,
+            posterPenaltyPending: 0,
+            outstandingDue: 0,
+            walletBalance: Number(user.walletBalance) || 0
+          }
         });
       }
 
@@ -334,9 +347,11 @@ const userDataController = {
         return res.status(402).json({
           success: false,
           code: 'INSUFFICIENT_WALLET',
-          message: `Add ₹${pending - wallet} to wallet to pay pending task fees of ₹${pending}`,
+          message: `Add ₹${pending - wallet} to wallet to clear outstanding ₹${pending}`,
           data: {
-            taskFeePending: pending,
+            taskFeePending: taskPending,
+            posterPenaltyPending: posterPending,
+            outstandingDue: pending,
             walletBalance: wallet,
             shortfall: pending - wallet
           }
@@ -345,34 +360,56 @@ const userDataController = {
 
       user.walletBalance = wallet - pending;
       user.taskFeePending = 0;
+      user.posterPenaltyPending = 0;
       user.payouts = user.payouts || [];
-      user.payouts.unshift({
-        shiftId: '',
-        brand: 'Frenvi',
-        role: 'Task fee settlement',
-        amount: -pending,
-        hours: 0,
-        paidAt: new Date(),
-        note: `Settled pending 5% task fees ₹${pending}`
-      });
+      if (taskPending > 0) {
+        user.payouts.unshift({
+          shiftId: '',
+          brand: 'Frenvi',
+          role: 'Task fee settlement',
+          amount: -taskPending,
+          hours: 0,
+          paidAt: new Date(),
+          note: `Settled pending task fees ₹${taskPending}`
+        });
+      }
+      if (posterPending > 0) {
+        user.payouts.unshift({
+          shiftId: '',
+          brand: 'Frenvi',
+          role: 'Late cancellation paid',
+          amount: -posterPending,
+          hours: 0,
+          paidAt: new Date(),
+          note: `Cleared late cancellation outstanding ₹${posterPending}`
+        });
+      }
       user.notifications = user.notifications || [];
       user.notifications.unshift({
-        title: `₹${pending} task fees paid`,
-        body: 'You can accept new tasks again.',
+        title: `₹${pending} outstanding paid`,
+        body:
+          posterPending > 0
+            ? 'You can post new boons again.'
+            : 'You can accept new tasks again.',
         type: 'pay',
         unread: true,
         createdAt: new Date()
       });
       await user.save();
 
-      console.log(`💳 [FEES] settled phone=${phone} amount=₹${pending} wallet=₹${user.walletBalance}`);
+      console.log(
+        `💳 [FEES] settled phone=${phone} amount=₹${pending} (task=₹${taskPending} poster=₹${posterPending}) wallet=₹${user.walletBalance}`
+      );
 
       return res.json({
         success: true,
-        message: `Paid ₹${pending} pending task fees`,
+        message: `Paid ₹${pending} outstanding`,
         data: {
           settled: pending,
           taskFeePending: 0,
+          posterPenaltyPending: 0,
+          outstandingDue: 0,
+          postBlocked: false,
           walletBalance: Number(user.walletBalance) || 0,
           feeLimit: 100
         }

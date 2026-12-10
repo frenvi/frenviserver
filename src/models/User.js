@@ -151,7 +151,7 @@ const UserSchema = new mongoose.Schema({
   kycGender: { type: String, default: '' },
   kycAddress: { type: String, default: '' },
   kycVerifiedAt: { type: Date, default: null },
-  /** cashfree (legacy OKYC) | cashfree_digilocker */
+  /** cashfree (Aadhaar OTP OKYC) | cashfree_digilocker (legacy) */
   kycSource: { type: String, default: '' },
   upiId: { type: String, default: '' },
   city: { type: String, default: 'Hyderabad' },
@@ -163,8 +163,25 @@ const UserSchema = new mongoose.Schema({
   lang: { type: String, default: 'en' },
   userTypeId: { type: String, default: '' },
   walletBalance: { type: Number, default: 0 },
-  /** Sum of 5% task-acceptance fees not yet settled (block new accepts at ₹100) */
+  /** Sum of Hours→Fee% task-acceptance fees not yet settled (block new accepts at ₹100) */
   taskFeePending: { type: Number, default: 0, min: 0 },
+  /**
+   * Poster outstanding (e.g. ₹50 late cancel after 30‑min grace).
+   * Must be cleared before posting another boon.
+   */
+  posterPenaltyPending: { type: Number, default: 0, min: 0 },
+  walletTransactions: {
+    type: [
+      {
+        type: { type: String, default: 'adjustment' },
+        amount: { type: Number, default: 0 },
+        note: { type: String, default: '' },
+        shiftId: { type: String, default: '' },
+        createdAt: { type: Date, default: Date.now }
+      }
+    ],
+    default: []
+  },
   /** Pending Cashfree PG wallet top-ups (credited after payment success) */
   pendingTopups: {
     type: [

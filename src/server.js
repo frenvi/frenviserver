@@ -24,7 +24,6 @@ const pricingService = require('./services/pricingService');
 const {
   isConfigured: isCashfreeConfigured,
   getBaseUrl: cashfreeBaseUrl,
-  getPublicApiOrigin,
   getMinAge
 } = require('./config/cashfree');
 
@@ -143,8 +142,8 @@ app.get('/api/health', (req, res) => {
     cloudinaryCloud: cloudName() || null,
     cashfreeConfigured: isCashfreeConfigured(),
     cashfreeBase: isCashfreeConfigured() ? cashfreeBaseUrl() : null,
-    digilockerEnabled: true,
-    digilockerRedirectConfigured: Boolean(getPublicApiOrigin()),
+    aadhaarOtpEnabled: true,
+    digilockerEnabled: false,
     kycMinAge: getMinAge()
   });
 });

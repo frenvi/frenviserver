@@ -207,6 +207,34 @@ async function replaceAll(tiers) {
   return listTiers();
 }
 
+/**
+ * Doer acceptance fee for a shift — uses Hours → Fee % (not a flat 5%).
+ * Prefer feePercent stored on the shift; else look up the tier by durationHours.
+ * Fee = round(workerPay × feePercent / 100), minimum ₹1 when pay > 0.
+ */
+async function acceptanceFeeForShift(shiftLike) {
+  const pay = Math.max(0, Math.round(Number(shiftLike && shiftLike.pay) || 0));
+  let feePercent = Number(shiftLike && shiftLike.feePercent);
+  const hours = clampHours(
+    (shiftLike && (shiftLike.durationHours || shiftLike.hours)) || 1
+  );
+
+  if (!Number.isFinite(feePercent) || feePercent <= 0) {
+    const tier = await getTierForHours(hours);
+    feePercent = Number(tier && tier.feePercent) || 0;
+  }
+
+  feePercent = Math.max(0, Math.min(100, feePercent));
+  const fee = pay > 0 ? Math.max(1, Math.round((pay * feePercent) / 100)) : 0;
+
+  return {
+    hours,
+    feePercent,
+    pay,
+    fee
+  };
+}
+
 module.exports = {
   LAUNCH_PRICING,
   normalizeSkill,
@@ -217,5 +245,6 @@ module.exports = {
   getTierForHours,
   quote,
   upsertTier,
-  replaceAll
+  replaceAll,
+  acceptanceFeeForShift
 };

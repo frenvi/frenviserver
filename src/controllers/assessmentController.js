@@ -561,11 +561,13 @@ const assessmentController = {
     try {
       const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
       const istMins = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
-      if (istMins < 9 * 60 || istMins > 20 * 60 + 30) {
+      // Instant assessment desk: 9:00 AM – 6:00 PM IST only
+      if (istMins < 9 * 60 || istMins > 18 * 60) {
         return res.status(400).json({
           success: false,
           code: 'OUTSIDE_VERIFICATION_HOURS',
-          message: 'Verification & instant slots are available only from 9:00 AM to 8:30 PM'
+          message:
+            'Instant Assessment is only available from 9:00 AM to 6:00 PM (IST). Please schedule a slot for later.'
         });
       }
       const {

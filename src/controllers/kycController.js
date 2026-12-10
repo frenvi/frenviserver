@@ -83,7 +83,8 @@ function publicKyc(user) {
     gender: normalizeKycGender(u.kycGender) || u.kycGender || '',
     kycAddress: u.kycAddress || '',
     kycVerifiedAt: u.kycVerifiedAt || null,
-    kycSource: u.kycSource || ''
+    kycSource: u.kycSource || '',
+    kycDocumentType: u.kycDocumentType || ''
   };
 }
 
@@ -462,7 +463,8 @@ const kycController = {
           kycGender: normalizeKycGender(result.data && result.data.gender),
           kycAddress: (result.data && result.data.address) || '',
           kycVerifiedAt: null,
-          kycSource: result.source || 'cashfree'
+          kycSource: result.source || 'cashfree',
+          kycDocumentType: 'AADHAAR'
         };
 
         if (isConnected()) {
@@ -522,7 +524,8 @@ const kycController = {
         kycGender: normalizeKycGender(result.data && result.data.gender),
         kycAddress: (result.data && result.data.address) || '',
         kycVerifiedAt: new Date(),
-        kycSource: result.source || 'cashfree'
+        kycSource: result.source || 'cashfree',
+        kycDocumentType: 'AADHAAR'
       };
 
       let user = null;
