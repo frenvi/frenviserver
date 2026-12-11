@@ -7,7 +7,9 @@ const {
   issueTokenPair,
   hashToken,
   allowPhoneFallback,
-  normalizePhone
+  normalizePhone,
+  normalizeDeviceId,
+  maxDeviceSessions
 } = require('../middleware/auth');
 const { isSmsConfigured, getSmsConfig } = require('../config/sms');
 const { sendLoginOtp } = require('../services/smsService');
@@ -170,6 +172,9 @@ const authController = {
       const phone = normalizePhone(req.body && req.body.phone);
       const name = req.body && req.body.name;
       const otp = req.body && req.body.otp;
+      const deviceId = normalizeDeviceId(
+        (req.body && req.body.deviceId) || req.headers['x-device-id']
+      );
       if (!phone || phone.length !== 10 || !otp) {
         return res.status(400).json({ success: false, message: 'Phone and OTP are required' });
       }
@@ -228,13 +233,23 @@ const authController = {
         user = fallbackUsers[phone];
       }
 
-      let tokens = { token: signAccessToken(user) };
+      let tokens = { token: signAccessToken(user, { deviceId }) };
       if (user && typeof user.save === 'function') {
         try {
-          tokens = await issueTokenPair(user);
+          tokens = await issueTokenPair(user, {
+            deviceId,
+            userAgent: req.headers['user-agent'] || ''
+          });
         } catch (e) {
           console.warn('[AUTH] issueTokenPair note:', e.message);
         }
+      }
+
+      const limit = maxDeviceSessions();
+      if (tokens.replacedOldest) {
+        console.log(
+          `📱 [AUTH] phone=${phone} logged in on new device — oldest of ${limit} sessions replaced`
+        );
       }
 
       return res.json({
@@ -243,6 +258,13 @@ const authController = {
         refreshToken: tokens.refreshToken || null,
         expiresIn: tokens.expiresIn || null,
         refreshExpiresAt: tokens.refreshExpiresAt || null,
+        deviceId: tokens.deviceId || deviceId || null,
+        devicesActive: tokens.devicesActive || null,
+        deviceLimit: limit,
+        replacedOldest: !!tokens.replacedOldest,
+        message: tokens.replacedOldest
+          ? `Signed in. This number can stay active on ${limit} devices — the oldest device was signed out.`
+          : undefined,
         user: {
           id: user._id,
           phone: user.phone,
@@ -279,6 +301,9 @@ const authController = {
         });
       }
       const phone = normalizePhone(req.body && req.body.phone);
+      const deviceId = normalizeDeviceId(
+        (req.body && req.body.deviceId) || req.headers['x-device-id']
+      );
       if (phone.length !== 10) {
         return res.status(400).json({ success: false, message: 'Valid phone required' });
       }
@@ -297,12 +322,15 @@ const authController = {
         });
       }
 
-      let tokens = { token: signAccessToken(user) };
+      let tokens = { token: signAccessToken(user, { deviceId }) };
       if (typeof user.save === 'function') {
-        tokens = await issueTokenPair(user);
+        tokens = await issueTokenPair(user, {
+          deviceId,
+          userAgent: req.headers['user-agent'] || ''
+        });
       }
 
-      console.log(`🔄 [AUTH] bootstrap upgraded phone=${phone}`);
+      console.log(`🔄 [AUTH] bootstrap upgraded phone=${phone} device=${tokens.deviceId || deviceId || '-'}`);
       return res.json({
         success: true,
         authUpgraded: true,
@@ -310,6 +338,10 @@ const authController = {
         refreshToken: tokens.refreshToken || null,
         expiresIn: tokens.expiresIn || null,
         refreshExpiresAt: tokens.refreshExpiresAt || null,
+        deviceId: tokens.deviceId || deviceId || null,
+        devicesActive: tokens.devicesActive || null,
+        deviceLimit: maxDeviceSessions(),
+        replacedOldest: !!tokens.replacedOldest,
         user: {
           id: user._id,
           phone: user.phone,
@@ -327,6 +359,9 @@ const authController = {
   async refresh(req, res) {
     try {
       const raw = String((req.body && req.body.refreshToken) || '').trim();
+      const deviceIdHint = normalizeDeviceId(
+        (req.body && req.body.deviceId) || req.headers['x-device-id']
+      );
       if (!raw || raw.length < 20) {
         return res.status(400).json({
           success: false,
@@ -336,11 +371,21 @@ const authController = {
       }
 
       const hash = hashToken(raw);
+      const now = new Date();
       let user = null;
       try {
         user = await User.findOne({
-          refreshTokenHash: hash,
-          refreshTokenExpiresAt: { $gt: new Date() }
+          $or: [
+            { refreshTokenHash: hash, refreshTokenExpiresAt: { $gt: now } },
+            {
+              deviceSessions: {
+                $elemMatch: {
+                  refreshTokenHash: hash,
+                  refreshTokenExpiresAt: { $gt: now }
+                }
+              }
+            }
+          ]
         });
       } catch (e) {
         user = null;
@@ -354,13 +399,28 @@ const authController = {
         });
       }
 
-      const tokens = await issueTokenPair(user);
+      let sessionDeviceId = deviceIdHint;
+      const sessions = Array.isArray(user.deviceSessions) ? user.deviceSessions : [];
+      const matched = sessions.find((s) => String(s.refreshTokenHash) === hash);
+      if (matched && matched.deviceId) {
+        sessionDeviceId = String(matched.deviceId);
+      } else if (!sessionDeviceId && String(user.refreshTokenHash) === hash) {
+        sessionDeviceId = 'legacy';
+      }
+
+      const tokens = await issueTokenPair(user, {
+        deviceId: sessionDeviceId,
+        userAgent: req.headers['user-agent'] || ''
+      });
       return res.json({
         success: true,
         token: tokens.token,
         refreshToken: tokens.refreshToken,
         expiresIn: tokens.expiresIn,
-        refreshExpiresAt: tokens.refreshExpiresAt
+        refreshExpiresAt: tokens.refreshExpiresAt,
+        deviceId: tokens.deviceId || sessionDeviceId || null,
+        devicesActive: tokens.devicesActive || null,
+        deviceLimit: maxDeviceSessions()
       });
     } catch (err) {
       console.error('Refresh auth error:', err);

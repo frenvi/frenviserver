@@ -15,7 +15,8 @@ const {
 const {
   signAccessToken,
   issueTokenPair,
-  normalizePhone: authNormalizePhone
+  normalizePhone: authNormalizePhone,
+  normalizeDeviceId
 } = require('../middleware/auth');
 
 function normalizePhone(phone) {
@@ -183,11 +184,22 @@ const userDataController = {
       // Phone change invalidates old JWT subject — issue a fresh token pair
       if (allowed.phone && allowed.phone !== phone) {
         try {
-          const tokens = await issueTokenPair(user);
+          const deviceId = normalizeDeviceId(
+            (req.body && req.body.deviceId) ||
+              (req.auth && req.auth.deviceId) ||
+              req.headers['x-device-id']
+          );
+          const tokens = await issueTokenPair(user, {
+            deviceId,
+            userAgent: req.headers['user-agent'] || ''
+          });
           payload.token = tokens.token;
           payload.refreshToken = tokens.refreshToken;
+          payload.deviceId = tokens.deviceId || deviceId || null;
         } catch (e) {
-          payload.token = signAccessToken(user);
+          payload.token = signAccessToken(user, {
+            deviceId: (req.auth && req.auth.deviceId) || ''
+          });
         }
       }
       return res.json(payload);

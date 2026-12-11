@@ -18,6 +18,11 @@ function refreshDays() {
   return Number.isFinite(n) && n > 0 ? n : 90;
 }
 
+function maxDeviceSessions() {
+  const n = Number(process.env.DEVICE_SESSION_LIMIT || 2);
+  return Number.isFinite(n) && n > 0 ? Math.min(10, Math.round(n)) : 2;
+}
+
 function allowPhoneFallback() {
   const raw = String(process.env.ALLOW_PHONE_AUTH || '').toLowerCase();
   if (raw === '0' || raw === 'false' || raw === 'no') return false;
@@ -42,21 +47,22 @@ function attachAuth(req, payload, via) {
     userId: payload.userId || payload.id || null,
     phone,
     role: payload.role || 'worker',
+    deviceId: payload.deviceId || payload.did || '',
     via: via || 'jwt'
   };
   req.user = req.auth;
 }
 
-function signAccessToken(user) {
-  return jwt.sign(
-    {
-      userId: user._id || user.id,
-      phone: normalizePhone(user.phone),
-      role: user.role || 'worker'
-    },
-    jwtSecret(),
-    { expiresIn: accessExpires() }
-  );
+function signAccessToken(user, opts) {
+  const options = opts || {};
+  const payload = {
+    userId: user._id || user.id,
+    phone: normalizePhone(user.phone),
+    role: user.role || 'worker'
+  };
+  const deviceId = String(options.deviceId || '').trim();
+  if (deviceId) payload.deviceId = deviceId;
+  return jwt.sign(payload, jwtSecret(), { expiresIn: accessExpires() });
 }
 
 /** @deprecated use signAccessToken */
@@ -70,26 +76,125 @@ function issueRefreshToken() {
   return { raw, hash: hashToken(raw), expiresAt };
 }
 
-async function persistRefreshToken(userDoc, refresh) {
-  if (!userDoc || typeof userDoc.save !== 'function') return;
+function normalizeDeviceId(raw) {
+  const id = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._:-]/g, '')
+    .slice(0, 80);
+  return id || '';
+}
+
+/**
+ * Persist / rotate a device session. Max DEVICE_SESSION_LIMIT (default 2).
+ * A new 3rd device replaces the oldest active session.
+ */
+async function persistDeviceSession(userDoc, refresh, opts) {
+  if (!userDoc || typeof userDoc.save !== 'function') {
+    return { deviceId: '', replacedOldest: false, devicesActive: 0 };
+  }
+
+  const options = opts || {};
+  let deviceId = normalizeDeviceId(options.deviceId);
+  if (!deviceId) {
+    deviceId = 'd_' + crypto.randomBytes(10).toString('hex');
+  }
+  const userAgent = String(options.userAgent || '').slice(0, 200);
+  const limit = maxDeviceSessions();
+
+  let sessions = Array.isArray(userDoc.deviceSessions)
+    ? userDoc.deviceSessions.map((s) => (s && s.toObject ? s.toObject() : { ...s }))
+    : [];
+
+  // Migrate legacy single refresh slot into deviceSessions once
+  if (
+    !sessions.length &&
+    userDoc.refreshTokenHash &&
+    String(userDoc.refreshTokenHash).length > 10
+  ) {
+    sessions.push({
+      deviceId: 'legacy',
+      refreshTokenHash: userDoc.refreshTokenHash,
+      refreshTokenExpiresAt: userDoc.refreshTokenExpiresAt || null,
+      userAgent: '',
+      lastSeenAt: new Date(),
+      createdAt: new Date()
+    });
+  }
+
+  const now = new Date();
+  const existingIdx = sessions.findIndex((s) => String(s.deviceId) === deviceId);
+  let replacedOldest = false;
+
+  const entry = {
+    deviceId,
+    refreshTokenHash: refresh.hash,
+    refreshTokenExpiresAt: refresh.expiresAt,
+    userAgent,
+    lastSeenAt: now,
+    createdAt:
+      existingIdx >= 0 && sessions[existingIdx].createdAt
+        ? sessions[existingIdx].createdAt
+        : now
+  };
+
+  if (existingIdx >= 0) {
+    sessions[existingIdx] = entry;
+  } else {
+    sessions.push(entry);
+    while (sessions.length > limit) {
+      sessions.sort((a, b) => {
+        const ta = new Date(a.lastSeenAt || a.createdAt || 0).getTime();
+        const tb = new Date(b.lastSeenAt || b.createdAt || 0).getTime();
+        return ta - tb;
+      });
+      const removed = sessions.shift();
+      if (removed && String(removed.deviceId) !== deviceId) replacedOldest = true;
+    }
+  }
+
+  userDoc.deviceSessions = sessions;
+  // Keep legacy fields aligned with this login (older clients / one-slot refresh)
   userDoc.refreshTokenHash = refresh.hash;
   userDoc.refreshTokenExpiresAt = refresh.expiresAt;
   await userDoc.save();
+
+  return {
+    deviceId,
+    replacedOldest,
+    devicesActive: sessions.length
+  };
 }
 
-async function issueTokenPair(userDoc) {
-  const accessToken = signAccessToken(userDoc);
+async function persistRefreshToken(userDoc, refresh) {
+  return persistDeviceSession(userDoc, refresh, {});
+}
+
+async function issueTokenPair(userDoc, opts) {
+  const options = opts || {};
   const refresh = issueRefreshToken();
+  let deviceMeta = {
+    deviceId: normalizeDeviceId(options.deviceId),
+    replacedOldest: false,
+    devicesActive: 0
+  };
+
   try {
-    await persistRefreshToken(userDoc, refresh);
+    deviceMeta = await persistDeviceSession(userDoc, refresh, options);
   } catch (e) {
-    console.warn('[AUTH] refresh persist failed:', e.message);
+    console.warn('[AUTH] device session persist failed:', e.message);
   }
+
+  const accessToken = signAccessToken(userDoc, { deviceId: deviceMeta.deviceId });
+
   return {
     token: accessToken,
     refreshToken: refresh.raw,
     expiresIn: accessExpires(),
-    refreshExpiresAt: refresh.expiresAt.toISOString()
+    refreshExpiresAt: refresh.expiresAt.toISOString(),
+    deviceId: deviceMeta.deviceId,
+    replacedOldest: !!deviceMeta.replacedOldest,
+    devicesActive: Number(deviceMeta.devicesActive) || 0,
+    deviceLimit: maxDeviceSessions()
   };
 }
 
@@ -102,10 +207,22 @@ function injectUpgradeTokens(req, res) {
       if (!body.refreshToken && req.authUpgrade.refreshToken) {
         body.refreshToken = req.authUpgrade.refreshToken;
       }
+      if (req.authUpgrade.deviceId && !body.deviceId) {
+        body.deviceId = req.authUpgrade.deviceId;
+      }
       body.authUpgraded = true;
     }
     return originalJson(body);
   };
+}
+
+function deviceStillActive(user, deviceId) {
+  const did = String(deviceId || '').trim();
+  if (!did) return true;
+  const sessions = Array.isArray(user.deviceSessions) ? user.deviceSessions : [];
+  // No deviceSessions yet (legacy account) — allow until next OTP login registers devices
+  if (!sessions.length) return true;
+  return sessions.some((s) => String(s.deviceId) === did);
 }
 
 /**
@@ -126,7 +243,30 @@ function requireAuth(req, res, next) {
         });
       }
       attachAuth(req, payload, 'jwt');
-      return next();
+
+      // Staff / admin JWTs are not device-capped
+      const role = String(payload.role || 'worker');
+      if (role !== 'worker' || !req.auth.deviceId) {
+        return next();
+      }
+
+      const User = require('../models/User');
+      User.findOne({ phone })
+        .select('deviceSessions')
+        .lean()
+        .then((user) => {
+          if (user && !deviceStillActive(user, req.auth.deviceId)) {
+            return res.status(401).json({
+              success: false,
+              code: 'DEVICE_REVOKED',
+              message:
+                'This number is already signed in on 2 other devices. Sign in again here to continue (oldest device was signed out).'
+            });
+          }
+          return next();
+        })
+        .catch(() => next());
+      return;
     } catch (err) {
       const expired = err && err.name === 'TokenExpiredError';
       return res.status(401).json({
@@ -146,11 +286,13 @@ function requireAuth(req, res, next) {
     );
     if (phone.length === 10) {
       console.warn(`⚠️  [AUTH] phone fallback → will upgrade JWT for ${req.method} ${req.originalUrl} phone=${phone}`);
-      req.auth = { userId: null, phone, role: 'worker', via: 'phone' };
+      req.auth = { userId: null, phone, role: 'worker', deviceId: '', via: 'phone' };
       req.user = req.auth;
 
-      // Async mint upgrade tokens (non-blocking if User lookup fails)
       const User = require('../models/User');
+      const deviceId = normalizeDeviceId(
+        (req.body && req.body.deviceId) || req.headers['x-device-id']
+      );
       User.findOne({ phone })
         .then(async (user) => {
           if (!user) {
@@ -160,10 +302,14 @@ function requireAuth(req, res, next) {
           req.auth.userId = user._id;
           req.auth.role = user.role || 'worker';
           try {
-            req.authUpgrade = await issueTokenPair(user);
+            req.authUpgrade = await issueTokenPair(user, {
+              deviceId,
+              userAgent: req.headers['user-agent'] || ''
+            });
+            if (req.authUpgrade.deviceId) req.auth.deviceId = req.authUpgrade.deviceId;
           } catch (e) {
             req.authUpgrade = {
-              token: signAccessToken(user)
+              token: signAccessToken(user, { deviceId })
             };
           }
           injectUpgradeTokens(req, res);
@@ -205,10 +351,14 @@ module.exports = {
   issueTokenPair,
   issueRefreshToken,
   persistRefreshToken,
+  persistDeviceSession,
   hashToken,
   normalizePhone,
+  normalizeDeviceId,
   allowPhoneFallback,
   jwtSecret,
   accessExpires,
-  refreshDays
+  refreshDays,
+  maxDeviceSessions,
+  deviceStillActive
 };

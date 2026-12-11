@@ -204,6 +204,23 @@ const UserSchema = new mongoose.Schema({
   /** Sliding refresh session (hashed). Access JWT is short-lived; this renews it. */
   refreshTokenHash: { type: String, default: '' },
   refreshTokenExpiresAt: { type: Date, default: null },
+  /**
+   * Active app devices for this phone (max 2).
+   * A 3rd login replaces the oldest session so only 2 devices stay signed in.
+   */
+  deviceSessions: {
+    type: [
+      {
+        deviceId: { type: String, required: true, trim: true },
+        refreshTokenHash: { type: String, default: '' },
+        refreshTokenExpiresAt: { type: Date, default: null },
+        userAgent: { type: String, default: '' },
+        lastSeenAt: { type: Date, default: Date.now },
+        createdAt: { type: Date, default: Date.now }
+      }
+    ],
+    default: []
+  },
   createdAt: {
     type: Date,
     default: Date.now
