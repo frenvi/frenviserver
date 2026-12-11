@@ -2210,9 +2210,10 @@ const shiftController = {
           brand: shift.brand || '',
           role: shift.role || '',
           amount: -fee,
-          hours: 0,
+          hours: Number(feeQuote.hours) || 0,
           paidAt: new Date(),
-          note: `${feePercent}% acceptance fee for ${shift.brand || 'task'} (₹${pay}, ${feeQuote.hours}h)`
+          note: `${feePercent}% acceptance fee for ${shift.brand || 'task'} (₹${pay}, ${feeQuote.hours}h)`,
+          side: 'doer'
         });
       } else {
         user.taskFeePending = pendingFees + fee;
@@ -2222,9 +2223,10 @@ const shiftController = {
           brand: shift.brand || '',
           role: shift.role || '',
           amount: -fee,
-          hours: 0,
+          hours: Number(feeQuote.hours) || 0,
           paidAt: new Date(),
-          note: `${feePercent}% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'} (${feeQuote.hours}h)`
+          note: `${feePercent}% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'} (${feeQuote.hours}h)`,
+          side: 'doer'
         });
       }
 
@@ -2998,12 +3000,13 @@ const shiftController = {
           poster.payouts = poster.payouts || [];
           poster.payouts.unshift({
             shiftId: String(shift._id || ''),
-            brand: 'Frenvi',
+            brand: shift.brand || 'Frenvi',
             role: 'Late cancellation',
             amount: -lateFee,
             hours: 0,
             paidAt: new Date(),
-            note: `Outstanding −₹${lateFee} · cancel after grace · ${shift.brand || 'boon'}`
+            note: `Outstanding −₹${lateFee} · cancel after grace · ${shift.brand || 'boon'}`,
+            side: 'poster'
           });
           pushUserNotification(poster, {
             title: `₹${lateFee} late cancellation charge`,

@@ -232,7 +232,8 @@ const userDataController = {
         .limit(100)
         .lean();
 
-      const payouts = Array.isArray(user.payouts) ? user.payouts.slice().reverse() : [];
+      // Stored newest-first. Do not reverse — that was returning the oldest rows and hiding new payments.
+      const payouts = Array.isArray(user.payouts) ? user.payouts.slice(0, 40) : [];
       const now = new Date();
       const thisMonth = monthKey(now);
       const startOfWeek = new Date(now);
@@ -382,7 +383,8 @@ const userDataController = {
           amount: -taskPending,
           hours: 0,
           paidAt: new Date(),
-          note: `Settled pending task fees ₹${taskPending}`
+          note: `Settled pending task fees ₹${taskPending}`,
+          side: 'doer'
         });
       }
       if (posterPending > 0) {
@@ -393,7 +395,8 @@ const userDataController = {
           amount: -posterPending,
           hours: 0,
           paidAt: new Date(),
-          note: `Cleared late cancellation outstanding ₹${posterPending}`
+          note: `Cleared late cancellation outstanding ₹${posterPending}`,
+          side: 'poster'
         });
       }
       user.notifications = user.notifications || [];
@@ -486,11 +489,12 @@ const userDataController = {
           user.payouts.unshift({
             shiftId: '',
             brand: 'Frenvi',
-            role: 'Wallet top-up (DEV)',
+            role: 'Wallet top-up',
             amount: credit,
             hours: 0,
             paidAt: new Date(),
-            note: 'DEV credit — Cashfree PG transactions not enabled'
+            note: 'Frenvi wallet top-up',
+            side: 'wallet'
           });
           await user.save();
           console.warn(

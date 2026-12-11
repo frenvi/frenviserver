@@ -56,9 +56,13 @@ async function creditPaidTopup({ user, orderId, amount }) {
     };
   }
 
-  // Extra safety: same order note already in payouts
-  const note = `Cashfree · ${id}`;
-  const alreadyInPayouts = (user.payouts || []).some((p) => String(p.note || '') === note);
+  // Extra safety: same order already in payouts (old and new note text)
+  const note = `Frenvi wallet top-up · ${id}`;
+  const legacyNote = `Cashfree · ${id}`;
+  const alreadyInPayouts = (user.payouts || []).some((p) => {
+    const n = String(p.note || '');
+    return n === note || n === legacyNote || n.includes(id);
+  });
   if (alreadyInPayouts) {
     if (pending) {
       pending.status = 'PAID';
@@ -83,8 +87,18 @@ async function creditPaidTopup({ user, orderId, amount }) {
     amount: amt,
     hours: 0,
     paidAt: new Date(),
-    note
+    note,
+    side: 'wallet'
   });
+  user.notifications = user.notifications || [];
+  user.notifications.unshift({
+    title: 'Payment successful',
+    body: `₹${amt} added to your Frenvi wallet.`,
+    type: 'pay',
+    unread: true,
+    createdAt: new Date()
+  });
+  if (user.notifications.length > 50) user.notifications = user.notifications.slice(0, 50);
 
   if (pending) {
     pending.status = 'PAID';

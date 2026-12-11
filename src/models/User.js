@@ -8,7 +8,9 @@ const PayoutSchema = new mongoose.Schema(
     amount: { type: Number, default: 0 },
     hours: { type: Number, default: 0 },
     paidAt: { type: Date, default: Date.now },
-    note: { type: String, default: '' }
+    note: { type: String, default: '' },
+    /** doer | poster | wallet — keeps each Payments tab on its own history */
+    side: { type: String, default: '' }
   },
   { _id: true }
 );
