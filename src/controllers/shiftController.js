@@ -236,13 +236,19 @@ function shiftFitsGenderWindow(startTime, endTime, gender) {
 /** Longest allowed boon (work span). Keep in sync with the app's post-shift.js and Shift model. */
 const MAX_BOON_HOURS = 9;
 
-/** Posters may only publish shifts inside 4:00 AM–10:00 PM, and not in the past for today (IST). */
+/** Minimum lead time before a same-day start (minutes). Keep in sync with post-shift.js. */
+const POST_LEAD_MINS = 15;
+
+/** Posters may only publish shifts inside 4:00 AM–10:00 PM, and not sooner than +15 min for today (IST). */
 function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
   const start = timeLabelToMinutes(startTime);
   const end = timeLabelToMinutes(endTime);
   if (start == null || end == null) return 'Enter a valid start and end time';
   if (start < 4 * 60 || end > 22 * 60 || end <= start) {
     return 'Shifts can only be posted between 4:00 AM and 10:00 PM';
+  }
+  if (end - start <= 0) {
+    return 'End time must be later than start time';
   }
   if (end - start < 60) {
     return 'Minimum 1 hour work required to post a boon (e.g., 4:30 PM – 5:30 PM)';
@@ -256,8 +262,9 @@ function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
   const isToday = iso ? iso === todayIso : (!dateLabel || /^today$/i.test(String(dateLabel).trim()));
   if (isToday) {
     const nowMins = istNow.getUTCHours() * 60 + istNow.getUTCMinutes();
-    if (start < nowMins) {
-      return 'You cannot post a boon for a past time today. Pick a current or upcoming time.';
+    const earliestStart = nowMins + POST_LEAD_MINS;
+    if (start < earliestStart) {
+      return `Start time must be at least ${POST_LEAD_MINS} minutes from now. Pick a later time.`;
     }
   }
   return null;
@@ -629,6 +636,14 @@ function validateCreatePayload(body) {
   if (body.startTime && body.endTime) {
     const windowErr = postingWindowError(body.startTime, body.endTime, body.shiftDateIso, body.date);
     if (windowErr) errors.push(windowErr);
+  }
+  if (body.durationHours != null) {
+    const dur = Number(body.durationHours);
+    if (!Number.isFinite(dur) || dur <= 0) {
+      errors.push('Duration must be greater than zero');
+    } else if (dur > MAX_BOON_HOURS) {
+      errors.push(`Duration cannot exceed ${MAX_BOON_HOURS} hours`);
+    }
   }
   const pay = Number(body.pay);
   if (!Number.isFinite(pay) || pay < 50) errors.push('Pay must be at least ₹50');
