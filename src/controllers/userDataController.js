@@ -4,6 +4,9 @@ const { isConnected } = require('../config/db');
 const { isConfirmedUnderage, normalizeAdultFlag } = require('../utils/ageFromDob');
 const {
   createTopupOrder,
+  createPaymentLink,
+  getPaymentLink,
+  verifyPgWebhookSignature,
   isPgConfigured,
   getPgMode
 } = require('../services/cashfreePg');
@@ -12,6 +15,8 @@ const {
   verifyAndCreditTopup,
   syncPendingTopupsForUser
 } = require('../services/walletTopupCredit');
+const { applySharePaySettlement } = require('../services/sharePaySettle');
+const { getPublicApiOrigin } = require('../config/cashfree');
 const {
   signAccessToken,
   issueTokenPair,
@@ -1098,6 +1103,295 @@ const userDataController = {
     } catch (err) {
       console.error('setUserBan error:', err);
       return res.status(500).json({ success: false, message: 'Server error updating ban status' });
+    }
+  },
+
+  /**
+   * POST /api/users/wallet/share-pay-link
+   * Create a Cashfree payment link so a friend can clear outstanding.
+   * Body: { side?: 'doer' | 'poster' }
+   */
+  async createSharePayLink(req, res) {
+    try {
+      const phone = resolvePhone(req);
+      if (phone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Valid phone required' });
+      }
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      if (!isPgConfigured()) {
+        return res.status(503).json({
+          success: false,
+          code: 'PG_NOT_CONFIGURED',
+          message: 'Cashfree Payment Gateway keys are missing.'
+        });
+      }
+
+      const user = await User.findOne({ phone });
+      if (!user) {
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+
+      const sideRaw = String((req.body && req.body.side) || 'doer').toLowerCase();
+      const side = sideRaw === 'poster' ? 'poster' : 'doer';
+      const due =
+        side === 'poster'
+          ? Number(user.posterPenaltyPending) || 0
+          : Number(user.taskFeePending) || 0;
+
+      if (!(due > 0)) {
+        return res.status(400).json({
+          success: false,
+          code: 'NOTHING_DUE',
+          message: 'Nothing outstanding to share'
+        });
+      }
+
+      // Reuse an ACTIVE unused link for the same amount/side (avoid spam)
+      user.pendingSharePays = user.pendingSharePays || [];
+      const existing = user.pendingSharePays.find(
+        (r) =>
+          r.status === 'PENDING' &&
+          r.side === side &&
+          Number(r.amount) === due &&
+          r.linkUrl
+      );
+      if (existing && existing.linkUrl) {
+        const origin = getPublicApiOrigin(req) || 'https://api.frenvi.co';
+        const frenviPayUrl = `${origin}/api/pay/${encodeURIComponent(existing.linkId)}`;
+        const shareText =
+          `Hey! 😊\n\nI'm clearing my outstanding balance on Frenvi (₹${due}).\n\n` +
+          `Tap this link to pay for me — it clears my Frenvi Payments so I can post / work again:\n\n` +
+          `${frenviPayUrl}`;
+        return res.json({
+          success: true,
+          message: 'Share this pay link',
+          data: {
+            linkId: existing.linkId,
+            linkUrl: existing.linkUrl,
+            frenviPayUrl,
+            amount: due,
+            side,
+            shareText,
+            reused: true
+          }
+        });
+      }
+
+      const origin = getPublicApiOrigin(req) || 'https://api.frenvi.co';
+      const notifyUrl = `${origin}/api/payments/webhooks/cashfree-pg`;
+      const returnUrl = `${origin}/api/pay/thanks?link_id={link_id}`;
+
+      const created = await createPaymentLink({
+        phone,
+        amount: due,
+        customerName: user.name || 'Frenvi User',
+        purpose: `Frenvi outstanding · ${side} · ₹${due}`,
+        returnUrl,
+        notifyUrl,
+        notes: {
+          phone,
+          side,
+          purpose: 'outstanding'
+        }
+      });
+
+      if (!created.success || !created.linkUrl) {
+        return res.status(400).json({
+          success: false,
+          code: 'LINK_CREATE_FAILED',
+          message: created.message || 'Could not create pay link',
+          cashfree: created.cashfree || null
+        });
+      }
+
+      user.pendingSharePays.unshift({
+        linkId: created.linkId,
+        amount: due,
+        amountPaid: 0,
+        linkUrl: created.linkUrl,
+        side,
+        status: 'PENDING',
+        createdAt: new Date(),
+        paidAt: null
+      });
+      user.pendingSharePays = user.pendingSharePays.slice(0, 20);
+      await user.save();
+
+      const frenviPayUrl = `${origin}/api/pay/${encodeURIComponent(created.linkId)}`;
+      const shareText =
+        `Hey! 😊\n\nI'm clearing my outstanding balance on Frenvi (₹${due}).\n\n` +
+        `Tap this link to pay for me — it clears my Frenvi Payments so I can post / work again:\n\n` +
+        `${frenviPayUrl}`;
+
+      console.log(
+        `💳 [SHARE-PAY] created phone=${phone} link=${created.linkId} amount=₹${due} side=${side}`
+      );
+
+      return res.json({
+        success: true,
+        message: 'Share this pay link',
+        data: {
+          linkId: created.linkId,
+          linkUrl: created.linkUrl,
+          frenviPayUrl,
+          amount: due,
+          side,
+          shareText,
+          mode: created.mode || getPgMode()
+        }
+      });
+    } catch (err) {
+      console.error('createSharePayLink error:', err);
+      return res.status(500).json({
+        success: false,
+        message: err.message || 'Server error creating pay link'
+      });
+    }
+  },
+
+  /**
+   * GET /api/pay/:linkId — public redirect to Cashfree hosted checkout
+   */
+  async openSharePay(req, res) {
+    try {
+      const linkId = String(req.params.linkId || '').trim();
+      if (!linkId) {
+        return res.status(400).send('Missing payment link');
+      }
+
+      let linkUrl = '';
+      let status = '';
+
+      if (isConnected()) {
+        const user = await User.findOne({ 'pendingSharePays.linkId': linkId });
+        const row = user && (user.pendingSharePays || []).find((r) => r.linkId === linkId);
+        if (row) {
+          linkUrl = row.linkUrl || '';
+          status = row.status || '';
+          if (row.status === 'PAID') {
+            return res.redirect(302, `/api/pay/thanks?link_id=${encodeURIComponent(linkId)}&paid=1`);
+          }
+        }
+      }
+
+      if (!linkUrl && isPgConfigured()) {
+        const fetched = await getPaymentLink(linkId);
+        if (fetched.success) {
+          linkUrl = fetched.linkUrl || '';
+          status = fetched.linkStatus || status;
+          if (String(status).toUpperCase() === 'PAID') {
+            await applySharePaySettlement({
+              linkId,
+              amountPaid: fetched.linkAmountPaid || fetched.linkAmount,
+              phoneHint: fetched.raw && fetched.raw.link_notes && fetched.raw.link_notes.phone
+            });
+            return res.redirect(302, `/api/pay/thanks?link_id=${encodeURIComponent(linkId)}&paid=1`);
+          }
+        }
+      }
+
+      if (!linkUrl) {
+        return res
+          .status(404)
+          .send(
+            '<!doctype html><html><body style="font-family:sans-serif;padding:24px"><h2>Link not found</h2><p>This Frenvi pay link is missing or expired.</p></body></html>'
+          );
+      }
+
+      return res.redirect(302, linkUrl);
+    } catch (err) {
+      console.error('openSharePay error:', err);
+      return res.status(500).send('Could not open pay link');
+    }
+  },
+
+  /**
+   * GET /api/pay/thanks — post-payment landing
+   */
+  async sharePayThanks(req, res) {
+    const linkId = String(req.query.link_id || req.query.linkId || '').trim();
+    const paidFlag = String(req.query.paid || '') === '1';
+
+    if (linkId && isPgConfigured()) {
+      try {
+        const fetched = await getPaymentLink(linkId);
+        if (
+          fetched.success &&
+          String(fetched.linkStatus || '').toUpperCase() === 'PAID'
+        ) {
+          await applySharePaySettlement({
+            linkId,
+            amountPaid: fetched.linkAmountPaid || fetched.linkAmount,
+            phoneHint: fetched.raw && fetched.raw.link_notes && fetched.raw.link_notes.phone
+          });
+        }
+      } catch (e) {
+        console.warn('sharePayThanks settle:', e.message);
+      }
+    }
+
+    const title = paidFlag || linkId ? 'Payment received' : 'Thanks';
+    const body = paidFlag || linkId
+      ? 'Your payment was received. The Frenvi outstanding balance will clear shortly — they can post / accept again.'
+      : 'You can close this page.';
+    return res
+      .status(200)
+      .type('html')
+      .send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Frenvi Pay</title></head>
+<body style="font-family:system-ui,sans-serif;padding:28px;max-width:420px;margin:40px auto;color:#0F172A">
+  <div style="font-size:13px;font-weight:800;color:#16A34A;letter-spacing:1px;text-transform:uppercase">Frenvi Payments</div>
+  <h1 style="font-size:22px;margin:8px 0 12px">${title}</h1>
+  <p style="color:#475569;line-height:1.5">${body}</p>
+  <p style="margin-top:24px"><a href="https://frenvi.co/" style="color:#DC2626;font-weight:700">frenvi.co</a></p>
+</body></html>`);
+  },
+
+  /**
+   * POST /api/payments/webhooks/cashfree-pg
+   * Handles PAYMENT_LINK_EVENT (and ignores other PG events safely).
+   */
+  async cashfreePgWebhook(req, res) {
+    try {
+      const rawBody =
+        typeof req.rawBody === 'string'
+          ? req.rawBody
+          : Buffer.isBuffer(req.rawBody)
+            ? req.rawBody.toString('utf8')
+            : JSON.stringify(req.body || {});
+      const signature = req.headers['x-webhook-signature'];
+      const timestamp = req.headers['x-webhook-timestamp'];
+
+      if (!verifyPgWebhookSignature(rawBody, timestamp, signature)) {
+        console.warn('💳 [PG-WH] Invalid signature');
+        return res.status(401).json({ success: false, message: 'Invalid signature' });
+      }
+
+      const eventType = String((req.body && (req.body.type || req.body.event_type)) || '');
+      const data = (req.body && req.body.data) || {};
+
+      console.log(`💳 [PG-WH] event=${eventType} link_id=${data.link_id || ''} status=${data.link_status || ''}`);
+
+      // Ack fast; settle when link is fully paid
+      if (
+        eventType === 'PAYMENT_LINK_EVENT' &&
+        String(data.link_status || '').toUpperCase() === 'PAID'
+      ) {
+        const notes = data.link_notes || {};
+        await applySharePaySettlement({
+          linkId: data.link_id,
+          amountPaid: data.link_amount_paid || data.link_amount,
+          phoneHint: notes.phone,
+          sideHint: notes.side
+        });
+      }
+
+      return res.status(200).json({ success: true });
+    } catch (err) {
+      console.error('cashfreePgWebhook error:', err);
+      // Still 200 to avoid endless Cashfree retries on our bugs — log for ops
+      return res.status(200).json({ success: false, message: err.message || 'error' });
     }
   }
 };

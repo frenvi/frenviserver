@@ -47,8 +47,12 @@ app.use(
   express.json({
     limit: '10mb',
     verify: (req, res, buf) => {
-      // Cashfree DigiLocker webhooks need the exact raw body for HMAC signature checks
-      if (req.originalUrl && req.originalUrl.includes('/api/kyc/webhooks/')) {
+      // Cashfree DigiLocker + PG webhooks need the exact raw body for HMAC signature checks
+      const url = String(req.originalUrl || '');
+      if (
+        url.includes('/api/kyc/webhooks/') ||
+        url.includes('/api/payments/webhooks/')
+      ) {
         req.rawBody = buf.toString('utf8');
       }
     }
@@ -96,6 +100,12 @@ app.use('/api/catalog', catalogRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/kyc', kycRoutes);
 app.use('/api/pricing', pricingRoutes);
+
+// Public share-to-pay (Cashfree Payment Links) — no JWT
+const userDataController = require('./controllers/userDataController');
+app.get('/api/pay/thanks', userDataController.sharePayThanks);
+app.get('/api/pay/:linkId', userDataController.openSharePay);
+app.post('/api/payments/webhooks/cashfree-pg', userDataController.cashfreePgWebhook);
 
 function resolvePublicLinks(req) {
   const port = process.env.PORT || 5000;

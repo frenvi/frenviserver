@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const {
   isPgConfigured,
   getPgBaseUrl,
@@ -6,7 +7,7 @@ const {
   getPublicReturnUrl
 } = require('../config/cashfreePg');
 
-async function pgFetch(path, { method = 'GET', body } = {}) {
+async function pgFetch(path, { method = 'GET', body, apiVersion } = {}) {
   if (!isPgConfigured()) {
     const err = new Error('Cashfree Payment Gateway is not configured');
     err.code = 'pg_not_configured';
@@ -14,9 +15,11 @@ async function pgFetch(path, { method = 'GET', body } = {}) {
     throw err;
   }
   const url = `${getPgBaseUrl()}${path}`;
+  const headers = { ...getPgAuthHeaders() };
+  if (apiVersion) headers['x-api-version'] = apiVersion;
   const res = await fetch(url, {
     method,
-    headers: getPgAuthHeaders(),
+    headers,
     body: body ? JSON.stringify(body) : undefined
   });
   let json = {};
@@ -26,6 +29,25 @@ async function pgFetch(path, { method = 'GET', body } = {}) {
     json = {};
   }
   return { ok: res.ok, status: res.status, json };
+}
+
+/** HMAC verify for Cashfree PG webhooks (timestamp + rawBody, client secret). */
+function verifyPgWebhookSignature(rawBody, timestamp, signature) {
+  const secret =
+    process.env.CASHFREE_PG_CLIENT_SECRET ||
+    process.env.CASHFREE_CLIENT_SECRET ||
+    '';
+  if (!secret || !timestamp || !signature) return false;
+  const signedPayload = String(timestamp) + String(rawBody || '');
+  const expected = crypto.createHmac('sha256', secret).update(signedPayload).digest('base64');
+  try {
+    const a = Buffer.from(expected);
+    const b = Buffer.from(String(signature));
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch (_) {
+    return false;
+  }
 }
 
 function makeOrderId(phone) {
@@ -112,9 +134,125 @@ async function getOrder(orderId) {
   };
 }
 
+/**
+ * Create a Cashfree hosted payment link so a friend can clear someone's outstanding.
+ */
+async function createPaymentLink({
+  phone,
+  amount,
+  customerName,
+  purpose,
+  linkId,
+  returnUrl,
+  notifyUrl,
+  notes
+}) {
+  const amt = Math.round(Number(amount) * 100) / 100;
+  if (!(amt > 0)) {
+    return { success: false, status: 'INVALID', message: 'Amount must be greater than 0' };
+  }
+  const phone10 = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (phone10.length !== 10) {
+    return { success: false, status: 'INVALID', message: 'Valid phone required' };
+  }
+
+  const id =
+    String(linkId || '').trim() ||
+    `fvpay_${phone10}_${Date.now().toString(36)}`;
+
+  const expiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const expiryIso = expiry.toISOString().replace(/\.\d{3}Z$/, '+05:30');
+
+  const payload = {
+    link_id: id,
+    link_amount: amt,
+    link_currency: 'INR',
+    link_purpose: String(purpose || 'Frenvi outstanding balance').slice(0, 500),
+    customer_details: {
+      customer_phone: phone10,
+      customer_name: customerName || 'Frenvi User',
+      customer_email: `${phone10}@frenvi.pay`
+    },
+    link_expiry_time: expiryIso,
+    link_auto_reminders: false,
+    link_notify: { send_sms: false, send_email: false },
+    link_meta: {
+      return_url: returnUrl || getPublicReturnUrl().replace('{order_id}', id),
+      notify_url: notifyUrl || undefined,
+      upi_intent: 'true',
+      payment_methods: 'cc,dc,upi,nb'
+    },
+    link_notes: notes && typeof notes === 'object' ? notes : { phone: phone10 }
+  };
+  if (!payload.link_meta.notify_url) delete payload.link_meta.notify_url;
+
+  const { ok, status, json } = await pgFetch('/links', {
+    method: 'POST',
+    body: payload,
+    apiVersion: process.env.CASHFREE_PG_LINKS_API_VERSION || '2025-01-01'
+  });
+  console.log(
+    `💳 [CASHFREE-LINK] create mode=${getPgMode()} status=${status} link_id=${id} body=${JSON.stringify(json)}`
+  );
+
+  if (!ok || !json.link_url) {
+    const msg =
+      (json && (json.message || (json.error && json.error.message))) ||
+      'Could not create payment link';
+    return {
+      success: false,
+      status: 'FAILED',
+      message: msg,
+      cashfree: json
+    };
+  }
+
+  return {
+    success: true,
+    mode: getPgMode(),
+    linkId: json.link_id || id,
+    cfLinkId: json.cf_link_id,
+    linkUrl: json.link_url,
+    linkStatus: json.link_status || 'ACTIVE',
+    linkAmount: Number(json.link_amount) || amt,
+    linkExpiry: json.link_expiry_time || expiryIso,
+    raw: json
+  };
+}
+
+async function getPaymentLink(linkId) {
+  const id = encodeURIComponent(String(linkId || ''));
+  const { ok, status, json } = await pgFetch(`/links/${id}`, {
+    method: 'GET',
+    apiVersion: process.env.CASHFREE_PG_LINKS_API_VERSION || '2025-01-01'
+  });
+  console.log(
+    `💳 [CASHFREE-LINK] fetch ${linkId} status=${status} link_status=${json.link_status || ''}`
+  );
+  if (!ok) {
+    return {
+      success: false,
+      message: (json && json.message) || 'Could not fetch payment link',
+      cashfree: json
+    };
+  }
+  return {
+    success: true,
+    linkId: json.link_id,
+    linkUrl: json.link_url,
+    linkStatus: json.link_status,
+    linkAmount: Number(json.link_amount) || 0,
+    linkAmountPaid: Number(json.link_amount_paid) || 0,
+    raw: json
+  };
+}
+
 module.exports = {
   createTopupOrder,
   getOrder,
+  createPaymentLink,
+  getPaymentLink,
+  verifyPgWebhookSignature,
   isPgConfigured,
   getPgMode
 };

@@ -201,6 +201,26 @@ const UserSchema = new mongoose.Schema({
     ],
     default: []
   },
+  /** Friend share-to-pay links (Cashfree Payment Links for outstanding) */
+  pendingSharePays: {
+    type: [
+      {
+        linkId: { type: String, required: true },
+        amount: { type: Number, required: true },
+        amountPaid: { type: Number, default: 0 },
+        linkUrl: { type: String, default: '' },
+        side: { type: String, enum: ['doer', 'poster'], default: 'doer' },
+        status: {
+          type: String,
+          enum: ['PENDING', 'PAID', 'FAILED', 'EXPIRED', 'CANCELLED'],
+          default: 'PENDING'
+        },
+        createdAt: { type: Date, default: Date.now },
+        paidAt: { type: Date, default: null }
+      }
+    ],
+    default: []
+  },
   payouts: { type: [PayoutSchema], default: [] },
   notifications: { type: [NotificationSchema], default: [] },
   /** Sliding refresh session (hashed). Access JWT is short-lived; this renews it. */
