@@ -167,7 +167,7 @@ app.get('/', (req, res) => {
     message: 'Backend is running',
     health: '/api/health',
     code: 'updated-2026-11-30',
-    build: 'KYC: Aadhaar OTP + DigiLocker both enabled'
+    build: 'KYC dual + share-pay links (229a1d0+)'
   });
 });
 
