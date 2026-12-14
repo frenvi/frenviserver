@@ -142,8 +142,8 @@ app.get('/api/health', (req, res) => {
     cloudinaryCloud: cloudName() || null,
     cashfreeConfigured: isCashfreeConfigured(),
     cashfreeBase: isCashfreeConfigured() ? cashfreeBaseUrl() : null,
-    aadhaarOtpEnabled: false,
-    digilockerEnabled: true,
+    aadhaarOtpEnabled: true,
+    digilockerEnabled: false,
     kycMinAge: getMinAge()
   });
 });
@@ -157,7 +157,7 @@ app.get('/', (req, res) => {
     message: 'Backend is running',
     health: '/api/health',
     code: 'updated-2026-11-30',
-    build: 'KYC via DigiLocker (Aadhaar OTP/OKYC disabled — Cashfree discontinued)'
+    build: 'KYC via Aadhaar OTP (send-otp + verify-otp)'
   });
 });
 
