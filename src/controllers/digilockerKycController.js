@@ -281,7 +281,7 @@ async function finalizeFromDocument(session, docResult) {
       title: 'Identity verified via DigiLocker',
       body: `Verified with ${docResult.documentType.replace('_', ' ')} (age ${age}${
         genderLabel ? ', ' + genderLabel : ''
-      }). Continue to skill assessment.`,
+      }). You’re set — continue to Home.`,
       type: 'system',
       unread: true,
       createdAt: new Date()
@@ -304,7 +304,7 @@ async function finalizeFromDocument(session, docResult) {
       gender,
       kycGender: gender,
       digilockerStatus: 'VERIFIED',
-      nextStep: 'assessment'
+      nextStep: 'home'
     }
   };
 }

@@ -577,7 +577,7 @@ const kycController = {
         user.notifications = user.notifications || [];
         user.notifications.unshift({
           title: 'Aadhaar KYC verified',
-          body: `Identity verified (age ${age}). Continue to skill assessment to unlock shifts.`,
+          body: `Identity verified (age ${age}). You’re set — continue to Home.`,
           type: 'system',
           unread: true,
           createdAt: new Date()
@@ -608,7 +608,7 @@ const kycController = {
           name: verifiedName,
           age,
           isAdult: true,
-          nextStep: 'assessment'
+          nextStep: 'home'
         }
       });
     } catch (err) {
