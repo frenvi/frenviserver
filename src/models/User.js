@@ -201,7 +201,7 @@ const UserSchema = new mongoose.Schema({
     ],
     default: []
   },
-  /** Friend share-to-pay links (Cashfree Payment Links for outstanding) */
+  /** Friend share-to-pay (Cashfree Payment Link or PG checkout session fallback) */
   pendingSharePays: {
     type: [
       {
@@ -209,6 +209,8 @@ const UserSchema = new mongoose.Schema({
         amount: { type: Number, required: true },
         amountPaid: { type: Number, default: 0 },
         linkUrl: { type: String, default: '' },
+        paymentSessionId: { type: String, default: '' },
+        kind: { type: String, enum: ['link', 'order'], default: 'link' },
         side: { type: String, enum: ['doer', 'poster'], default: 'doer' },
         status: {
           type: String,
