@@ -136,9 +136,11 @@ function mapCashfreeError(status, json, { operation = 'verify' } = {}) {
       return {
         success: false,
         status: 'RESEND_COOLDOWN',
-        message: msg || 'OTP was just sent for this Aadhaar. Wait about 30 seconds before requesting another.',
+        message:
+          'OTP already sent to the Aadhaar-linked mobile. Enter that OTP below. Wait ~30s only if you need to resend.',
         cashfree: json,
-        retryAfterMs: RESEND_COOLDOWN_MS
+        retryAfterMs: RESEND_COOLDOWN_MS,
+        otpAlreadySent: true
       };
     }
     // Verify: still processing a prior attempt — keep same OTP/ref
@@ -192,9 +194,10 @@ function mapCashfreeError(status, json, { operation = 'verify' } = {}) {
       success: false,
       status: 'TEMPORARILY_UNAVAILABLE',
       message:
-        'Aadhaar verification service is temporarily unavailable. Wait a few seconds, then tap Verify again with the same OTP. Do not request a new OTP unless Verify keeps failing.',
+        operation === 'send'
+          ? 'Aadhaar OTP service is busy. Wait 20–30 seconds, then tap Send OTP once more.'
+          : 'Aadhaar verification is busy. Wait a few seconds, then tap Verify again with the same OTP. Do not request a new OTP unless Verify keeps failing.',
       cashfree: json,
-      // Outcome uncertain — client may retry the same ref_id + OTP
       uncertain: true
     };
   }

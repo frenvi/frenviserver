@@ -259,12 +259,53 @@ const kycController = {
         console.warn(
           `🪪 [KYC] OTP failed phone=${phone} aadhaar=****${aadhaar.slice(-4)} status=${result.status}: ${result.message}`
         );
+
+        // Cashfree already generated OTP for this Aadhaar — reuse pending ref so UI can enter OTP
+        if (result.status === 'RESEND_COOLDOWN' || result.otpAlreadySent) {
+          let pending = getPendingSession(phone);
+          if (
+            (!pending || !pending.refId || pending.aadhaar !== aadhaar) &&
+            isConnected() &&
+            user &&
+            user.kycRefId &&
+            user.aadhaarLast4 === aadhaar.slice(-4)
+          ) {
+            pending = storePendingSession(phone, {
+              refId: String(user.kycRefId),
+              aadhaar,
+              name: name || user.name || 'Worker',
+              source: 'cashfree',
+              expiresInMs: OTP_TTL_MS
+            });
+          }
+          if (pending && pending.refId) {
+            return res.status(429).json({
+              success: false,
+              status: 'RESEND_COOLDOWN',
+              code: 'RESEND_COOLDOWN',
+              message:
+                result.message ||
+                'OTP already sent. Enter the SMS code below.',
+              retryAfterMs: result.retryAfterMs || RESEND_COOLDOWN_MS,
+              data: {
+                refId: pending.refId,
+                aadhaarLast4: aadhaar.slice(-4),
+                otpAlreadySent: true
+              }
+            });
+          }
+        }
+
         return res.status(httpStatusForKycError(result.status)).json({
           success: false,
           message: result.message || 'Failed to send Aadhaar OTP',
           status: result.status,
           code: result.status,
-          retryAfterMs: result.retryAfterMs
+          retryAfterMs: result.retryAfterMs,
+          data:
+            result.status === 'RESEND_COOLDOWN'
+              ? { aadhaarLast4: aadhaar.slice(-4), otpAlreadySent: true }
+              : undefined
         });
       }
 
