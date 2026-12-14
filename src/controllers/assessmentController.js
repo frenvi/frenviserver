@@ -218,12 +218,17 @@ const assessmentController = {
     try {
       if (isConnected()) {
         const { Designation, UserType, Industry } = require('../models/Catalog');
-        const [designations, userTypes, industries] = await Promise.all([
+        const [designations, userTypesDb, industries] = await Promise.all([
           Designation.find().sort({ title: 1 }).lean(),
           UserType.find().sort({ title: 1 }).lean(),
           Industry.find().sort({ title: 1 }).lean()
         ]);
         if (designations.length) {
+          // Keep Who-are-you cubes filled even if UserType collection was never seeded
+          const { FALLBACK_USER_TYPES } = require('./catalogController');
+          const userTypes = userTypesDb.length
+            ? userTypesDb
+            : (FALLBACK_USER_TYPES || []);
           return res.json({
             success: true,
             data: designations,
