@@ -678,6 +678,44 @@ async function resolvePricingForPost(body, pay) {
   };
 }
 
+/** Amounts for UPI QR / cash collect — poster pays (doer pay + fee), not doer net alone */
+async function resolveCheckoutPayAmounts(shift) {
+  const doerPay = Math.round(Number(shift.pay) || 0);
+  let posterPays = Math.round(Number(shift.posterPays) || 0);
+  let fee = Math.round(Number(shift.frenviFee) || 0);
+  let feePercent = Number(shift.feePercent) || 0;
+
+  if (!(posterPays > 0) || posterPays < doerPay) {
+    try {
+      const hoursFromActual = Math.round((Number(shift.actualDurationMinutes) || 0) / 60);
+      const hours = Math.max(1, hoursFromActual || Number(shift.durationHours) || 1);
+      const quote = await pricingService.quote(
+        hours,
+        shift.skillLevel || 'newbie',
+        doerPay
+      );
+      posterPays = Math.round(Number(quote.posterPays) || doerPay);
+      fee = Math.round(Number(quote.frenviFee) || Math.max(0, posterPays - doerPay));
+      feePercent = Number(quote.feePercent) || feePercent;
+    } catch (_) {
+      if (!(posterPays > 0)) posterPays = doerPay;
+      fee = Math.max(0, posterPays - doerPay);
+    }
+  } else if (!(fee > 0) && posterPays >= doerPay) {
+    fee = posterPays - doerPay;
+  }
+
+  return {
+    pay: doerPay,
+    doerPay,
+    posterPays,
+    frenviFee: fee,
+    feePercent,
+    /** Primary amount poster must pay (QR / cash) */
+    collectAmount: posterPays
+  };
+}
+
 const smsService = require('../services/smsService');
 const { getSmsConfig } = require('../config/sms');
 const workPhoneOtpStore = new Map();
@@ -2683,6 +2721,7 @@ const shiftController = {
         });
       }
       if (shift.workStatus === 'COMPLETED') {
+        const payAmounts = await resolveCheckoutPayAmounts(shift);
         return res.json({
           success: true,
           message: 'Shift already completed',
@@ -2690,7 +2729,8 @@ const shiftController = {
             workStatus: 'COMPLETED',
             completedAt: shift.completedAt,
             paymentStatus: shift.paymentStatus || 'PENDING_SELECTION',
-            openPaymentSelection: shift.paymentStatus !== 'CONFIRMED'
+            openPaymentSelection: shift.paymentStatus !== 'CONFIRMED',
+            ...payAmounts
           }
         });
       }
@@ -2779,6 +2819,7 @@ const shiftController = {
       console.log(`✅ [END] shift=${shift._id} worker=${phone} mins=${durationMin}`);
 
       broadcastShiftEvent(shift, 'completed', [phone]);
+      const payAmounts = await resolveCheckoutPayAmounts(shift);
       return res.json({
         success: true,
         message: 'Shift successfully completed',
@@ -2788,11 +2829,11 @@ const shiftController = {
           completedAt,
           actualDurationMinutes: durationMin,
           workStartedAt: shift.workStartedAt,
-          pay: shift.pay,
           brand: shift.brand,
           role: shift.role,
           paymentStatus: 'PENDING_SELECTION',
-          openPaymentSelection: true
+          openPaymentSelection: true,
+          ...payAmounts
         }
       });
     } catch (err) {
