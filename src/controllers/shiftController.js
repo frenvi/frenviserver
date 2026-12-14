@@ -1240,7 +1240,13 @@ const shiftController = {
       }
       const id = req.params.id;
       const reviewer = String((req.body && req.body.reviewedBy) || 'Frenvi Admin').trim();
-      const reason = String((req.body && req.body.reason) || 'Does not meet Frenvi guidelines').trim();
+      const reason = String((req.body && (req.body.reason || req.body.feedback)) || '').trim();
+      if (!reason || reason.length < 4) {
+        return res.status(400).json({
+          success: false,
+          message: 'Write clear reject feedback for the poster (min 4 characters)'
+        });
+      }
       const shift = await Shift.findById(id);
       if (!shift) {
         return res.status(404).json({ success: false, message: 'Boon not found' });
@@ -1255,8 +1261,8 @@ const shiftController = {
       shift.active = false;
       shift.reviewedAt = new Date();
       shift.reviewedBy = reviewer;
-      shift.rejectReason = reason;
-      shift.adminFeedback = reason;
+      shift.rejectReason = reason.slice(0, 500);
+      shift.adminFeedback = reason.slice(0, 1000);
       shift.feedbackAt = new Date();
       await shift.save();
 
