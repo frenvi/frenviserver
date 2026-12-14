@@ -142,8 +142,8 @@ app.get('/api/health', (req, res) => {
     cloudinaryCloud: cloudName() || null,
     cashfreeConfigured: isCashfreeConfigured(),
     cashfreeBase: isCashfreeConfigured() ? cashfreeBaseUrl() : null,
-    aadhaarOtpEnabled: true,
-    digilockerEnabled: false,
+    aadhaarOtpEnabled: false,
+    digilockerEnabled: true,
     kycMinAge: getMinAge()
   });
 });
@@ -157,7 +157,7 @@ app.get('/', (req, res) => {
     message: 'Backend is running',
     health: '/api/health',
     code: 'updated-2026-11-30',
-    build: 'Post Boon work-phone OTP is included (send-otp + verify-otp)'
+    build: 'KYC via DigiLocker (Aadhaar OTP/OKYC disabled — Cashfree discontinued)'
   });
 });
 
