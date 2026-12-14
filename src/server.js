@@ -143,7 +143,7 @@ app.get('/api/health', (req, res) => {
     cashfreeConfigured: isCashfreeConfigured(),
     cashfreeBase: isCashfreeConfigured() ? cashfreeBaseUrl() : null,
     aadhaarOtpEnabled: true,
-    digilockerEnabled: false,
+    digilockerEnabled: true,
     kycMinAge: getMinAge()
   });
 });
@@ -157,7 +157,7 @@ app.get('/', (req, res) => {
     message: 'Backend is running',
     health: '/api/health',
     code: 'updated-2026-11-30',
-    build: 'KYC via Aadhaar OTP (send-otp + verify-otp)'
+    build: 'KYC: Aadhaar OTP + DigiLocker both enabled'
   });
 });
 
