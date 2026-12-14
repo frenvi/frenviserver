@@ -233,7 +233,38 @@ const userDataController = {
         .lean();
 
       // Stored newest-first. Do not reverse — that was returning the oldest rows and hiding new payments.
-      const payouts = Array.isArray(user.payouts) ? user.payouts.slice(0, 40) : [];
+      let payouts = Array.isArray(user.payouts) ? user.payouts.slice(0, 40) : [];
+      // Fill missing hours from linked Boon duration (older fee rows often stored hours: 0)
+      try {
+        const needIds = [
+          ...new Set(
+            payouts
+              .filter((p) => !(Number(p.hours) > 0) && String(p.shiftId || '').trim())
+              .map((p) => String(p.shiftId).trim())
+          )
+        ];
+        if (needIds.length) {
+          const shifts = await Shift.find({ _id: { $in: needIds } })
+            .select('_id durationHours hours')
+            .lean()
+            .catch(() => []);
+          const byId = {};
+          (shifts || []).forEach((s) => {
+            const h = Number(s.durationHours || s.hours) || 0;
+            if (h > 0) byId[String(s._id)] = h;
+          });
+          payouts = payouts.map((p) => {
+            const row = p && p.toObject ? p.toObject() : { ...p };
+            if (!(Number(row.hours) > 0)) {
+              const h = byId[String(row.shiftId || '')];
+              if (h > 0) row.hours = h;
+            }
+            return row;
+          });
+        }
+      } catch (enrichErr) {
+        console.warn('wallet payout hours enrich failed:', enrichErr && enrichErr.message);
+      }
       const now = new Date();
       const thisMonth = monthKey(now);
       const startOfWeek = new Date(now);
