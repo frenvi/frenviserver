@@ -1419,13 +1419,14 @@ const shiftController = {
         shift.pay = Math.max(50, Number(body.pay));
       }
 
+      // Needs changes only — do NOT mark as REJECTED (poster must be able to edit & resubmit)
       shift.status = 'NEEDS_CHANGES';
       shift.active = false;
       shift.adminFeedback = feedback.slice(0, 1000);
       shift.feedbackAt = new Date();
       shift.reviewedAt = new Date();
       shift.reviewedBy = reviewer;
-      shift.rejectReason = feedback.slice(0, 500);
+      shift.rejectReason = '';
       await shift.save();
 
       try {
