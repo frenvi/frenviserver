@@ -179,7 +179,7 @@ async function createPaymentLink({
     link_meta: {
       return_url: returnUrl || getPublicReturnUrl().replace('{order_id}', id),
       notify_url: notifyUrl || undefined,
-      upi_intent: 'true',
+      upi_intent: true,
       payment_methods: 'cc,dc,upi,nb'
     },
     link_notes: notes && typeof notes === 'object' ? notes : { phone: phone10 }
