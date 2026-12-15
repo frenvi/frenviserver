@@ -251,11 +251,11 @@ function requireAuth(req, res, next) {
       }
 
       const User = require('../models/User');
+      const did = req.auth.deviceId;
       User.findOne({ phone })
         .select('deviceSessions')
-        .lean()
-        .then((user) => {
-          if (user && !deviceStillActive(user, req.auth.deviceId)) {
+        .then(async (user) => {
+          if (user && !deviceStillActive(user, did)) {
             return res.status(401).json({
               success: false,
               code: 'DEVICE_REVOKED',
@@ -263,6 +263,20 @@ function requireAuth(req, res, next) {
                 'This number is already signed in on 2 other devices. Sign in again here to continue (oldest device was signed out).'
             });
           }
+          // Touch lastSeenAt (at most every 10 min) so active devices aren't evicted as "oldest"
+          try {
+            if (user && Array.isArray(user.deviceSessions) && did) {
+              const idx = user.deviceSessions.findIndex((s) => String(s.deviceId) === String(did));
+              if (idx >= 0) {
+                const prev = new Date(user.deviceSessions[idx].lastSeenAt || 0).getTime();
+                if (!Number.isFinite(prev) || Date.now() - prev > 10 * 60 * 1000) {
+                  user.deviceSessions[idx].lastSeenAt = new Date();
+                  user.markModified('deviceSessions');
+                  await user.save();
+                }
+              }
+            }
+          } catch (_) { /* non-fatal */ }
           return next();
         })
         .catch(() => next());
@@ -301,16 +315,14 @@ function requireAuth(req, res, next) {
           }
           req.auth.userId = user._id;
           req.auth.role = user.role || 'worker';
+          // Access-token only — do NOT rotate refresh / deviceSessions on every
+          // phone-fallback request (that was signing users out constantly).
           try {
-            req.authUpgrade = await issueTokenPair(user, {
-              deviceId,
-              userAgent: req.headers['user-agent'] || ''
-            });
-            if (req.authUpgrade.deviceId) req.auth.deviceId = req.authUpgrade.deviceId;
+            const access = signAccessToken(user, { deviceId });
+            req.authUpgrade = { token: access, deviceId: deviceId || undefined };
+            if (deviceId) req.auth.deviceId = deviceId;
           } catch (e) {
-            req.authUpgrade = {
-              token: signAccessToken(user, { deviceId })
-            };
+            req.authUpgrade = null;
           }
           injectUpgradeTokens(req, res);
           return next();

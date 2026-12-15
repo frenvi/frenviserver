@@ -273,6 +273,25 @@ const authController = {
           assessmentStatus: user.assessmentStatus,
           verified: user.verified,
           skillEvaluation: user.skillEvaluation || {},
+          assessedDesignationIds: Array.isArray(user.assessedDesignationIds)
+            ? user.assessedDesignationIds
+            : [],
+          assessedDesignationTitles: Array.isArray(user.assessedDesignationTitles)
+            ? user.assessedDesignationTitles
+            : [],
+          // KYC must ship on login — otherwise clients re-prompt registered users
+          kycStatus: user.kycStatus || 'NEW',
+          kycVerified: user.kycStatus === 'VERIFIED',
+          aadhaarLast4: user.aadhaarLast4 || '',
+          kycName: user.kycName || '',
+          kycDob: user.kycDob || '',
+          dateOfBirth: user.dateOfBirth || null,
+          age: user.age != null ? Number(user.age) : null,
+          isAdult: user.isAdult == null ? null : !!user.isAdult,
+          kycRejectedReason: user.kycRejectedReason || '',
+          kycGender: user.kycGender || '',
+          gender: user.kycGender || '',
+          kycVerifiedAt: user.kycVerifiedAt || null,
           upiId: user.upiId || '',
           city: user.city || 'Hyderabad',
           locationLabel: user.locationLabel || '',
@@ -346,7 +365,17 @@ const authController = {
           id: user._id,
           phone: user.phone,
           name: user.name,
-          role: user.role
+          role: user.role,
+          assessmentStatus: user.assessmentStatus || 'NEW',
+          verified: !!user.verified,
+          kycStatus: user.kycStatus || 'NEW',
+          kycVerified: user.kycStatus === 'VERIFIED',
+          kycName: user.kycName || '',
+          age: user.age != null ? Number(user.age) : null,
+          isAdult: user.isAdult == null ? null : !!user.isAdult,
+          kycRejectedReason: user.kycRejectedReason || '',
+          kycGender: user.kycGender || '',
+          walletBalance: Number(user.walletBalance) || 0
         }
       });
     } catch (err) {
