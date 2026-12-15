@@ -10,7 +10,17 @@ const PayoutSchema = new mongoose.Schema(
     paidAt: { type: Date, default: Date.now },
     note: { type: String, default: '' },
     /** doer | poster | wallet — keeps each Payments tab on its own history */
-    side: { type: String, default: '' }
+    side: { type: String, default: '' },
+    /** Pricing snapshot for Gross / fees / Net display */
+    doerPay: { type: Number, default: 0 },
+    posterPays: { type: Number, default: 0 },
+    frenviFee: { type: Number, default: 0 },
+    feePercent: { type: Number, default: 0 },
+    /** Boon schedule / designation for receipts */
+    designation: { type: String, default: '' },
+    startTime: { type: String, default: '' },
+    endTime: { type: String, default: '' },
+    shiftDate: { type: String, default: '' }
   },
   { _id: true }
 );

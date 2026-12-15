@@ -13,6 +13,7 @@ router.post('/admin/:phone/ban', userDataController.setUserBan);
 // All account data requires auth (JWT preferred; phone fallback while ALLOW_PHONE_AUTH=true)
 router.get('/me', requireAuth, userDataController.getMe);
 router.patch('/me', requireAuth, userDataController.updateMe);
+router.delete('/me', requireAuth, userDataController.deleteMe);
 router.get('/wallet', requireAuth, userDataController.getWallet);
 router.post('/wallet/settle-fees', requireAuth, userDataController.settleTaskFees);
 router.post('/wallet/share-pay-link', requireAuth, userDataController.createSharePayLink);

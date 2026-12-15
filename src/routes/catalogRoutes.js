@@ -8,4 +8,8 @@ router.get('/', catalogController.getFullCatalog);
 // GET /api/catalog/designations?industryId=&userTypeId=
 router.get('/designations', catalogController.getDesignations);
 
+// Admin: update Who-are-you / industry / designation / category photos
+router.patch('/admin/photo', catalogController.updateCatalogPhoto);
+router.put('/admin/photo', catalogController.updateCatalogPhoto);
+
 module.exports = router;

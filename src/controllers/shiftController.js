@@ -441,9 +441,15 @@ async function notifyMatchingDoers(shift, opts = {}) {
       const distLabel =
         geo.distanceKm != null ? `${geo.distanceKm} km away` : 'near you';
       const radiusLabel = geo.radiusKm != null ? `within your ${geo.radiusKm} km radius` : '';
+      const doerPay = Math.max(
+        0,
+        Math.round(Number(shift.pay || shift.doerPay || 0))
+      );
       const boostPayNote = addAmount > 0
-        ? ` (+₹${addAmount} boost · ₹${Number(shift.pay || 0).toLocaleString('en-IN')})`
-        : '';
+        ? ` (+₹${addAmount} boost · ₹${doerPay.toLocaleString('en-IN')})`
+        : doerPay > 0
+          ? ` · ₹${doerPay.toLocaleString('en-IN')}`
+          : '';
       const hoursNum = Number(shift.durationHours || shift.hours || 0);
       const hoursLabel = hoursNum > 0
         ? `${hoursNum} hr${hoursNum === 1 ? '' : 's'}`
@@ -451,8 +457,8 @@ async function notifyMatchingDoers(shift, opts = {}) {
       const body = boosted
         ? `${brandLabel} boosted a ${roleLabel} boon${boostPayNote} (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
         : reopened
-          ? `${brandLabel}'s ${roleLabel} boon is open again (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
-          : `${brandLabel} posted a ${roleLabel} boon (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to apply.`;
+          ? `${brandLabel}'s ${roleLabel} boon is open again${boostPayNote} (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to accept.`
+          : `${brandLabel} posted a ${roleLabel} boon${boostPayNote} (${[distLabel, hoursLabel].filter(Boolean).join(' · ')}${radiusLabel ? ', ' + radiusLabel : ''}). Open Home to apply.`;
 
       pushUserNotification(u, {
         title,
@@ -465,16 +471,18 @@ async function notifyMatchingDoers(shift, opts = {}) {
           role: roleLabel,
           brand: brandLabel,
           location: String(shift.location || ''),
-          pay: Number(shift.pay || 0),
-          boostExtraPay: Number(shift.boostExtraPay || 0),
+          // Integers so Android notification parser never drops pay/distance
+          pay: doerPay,
+          doerPay,
+          boostExtraPay: Math.max(0, Math.round(Number(shift.boostExtraPay || 0))),
           hours: hoursNum,
           startTime: String(shift.startTime || ''),
           endTime: String(shift.endTime || ''),
           isNewBoon: true,
           boosted: !!boosted,
-          addAmount,
-          distanceKm: geo.distanceKm,
-          workRadiusKm: geo.radiusKm
+          addAmount: Math.max(0, Math.round(Number(addAmount) || 0)),
+          distanceKm: geo.distanceKm != null ? Number(geo.distanceKm) : 0,
+          workRadiusKm: geo.radiusKm != null ? Number(geo.radiusKm) : 0
         }
       });
       await u.save();
@@ -2245,33 +2253,39 @@ const shiftController = {
       const wallet = Number(user.walletBalance) || 0;
       let paidFromWallet = 0;
       let addedToPending = fee;
+      const posterPaysAmt = Math.round(Number(shift.posterPays || feeQuote.posterPays || 0) || (pay + fee));
+      const payoutMeta = {
+        shiftId: String(shift._id || ''),
+        brand: shift.brand || '',
+        role: shift.role || '',
+        amount: -fee,
+        hours: Number(feeQuote.hours) || 0,
+        paidAt: new Date(),
+        side: 'doer',
+        doerPay: pay,
+        posterPays: posterPaysAmt,
+        frenviFee: fee,
+        feePercent,
+        designation: String(shift.role || shift.designationTitle || '').trim(),
+        startTime: String(shift.startTime || '').trim(),
+        endTime: String(shift.endTime || '').trim(),
+        shiftDate: String(shift.date || shift.shiftDateIso || '').trim()
+      };
       if (wallet >= fee) {
         user.walletBalance = wallet - fee;
         paidFromWallet = fee;
         addedToPending = 0;
         user.payouts = user.payouts || [];
         user.payouts.unshift({
-          shiftId: String(shift._id || ''),
-          brand: shift.brand || '',
-          role: shift.role || '',
-          amount: -fee,
-          hours: Number(feeQuote.hours) || 0,
-          paidAt: new Date(),
-          note: `${feePercent}% acceptance fee for ${shift.brand || 'task'} (₹${pay}, ${feeQuote.hours}h)`,
-          side: 'doer'
+          ...payoutMeta,
+          note: `${feePercent}% acceptance fee for ${shift.brand || 'task'} (gross ₹${posterPaysAmt}, doer ₹${pay}, ${feeQuote.hours}h)`
         });
       } else {
         user.taskFeePending = pendingFees + fee;
         user.payouts = user.payouts || [];
         user.payouts.unshift({
-          shiftId: String(shift._id || ''),
-          brand: shift.brand || '',
-          role: shift.role || '',
-          amount: -fee,
-          hours: Number(feeQuote.hours) || 0,
-          paidAt: new Date(),
-          note: `${feePercent}% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'} (${feeQuote.hours}h)`,
-          side: 'doer'
+          ...payoutMeta,
+          note: `${feePercent}% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'} (gross ₹${posterPaysAmt}, doer ₹${pay}, ${feeQuote.hours}h)`
         });
       }
 

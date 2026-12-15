@@ -1,5 +1,7 @@
 const { UserType, Industry, Designation } = require('../models/Catalog');
 const { isConnected } = require('../config/db');
+const { uploadDataUri, isConfigured: isCloudinaryReady } = require('../services/cloudinaryMedia');
+const { deliveryUrl } = require('../config/cloudinary');
 
 /** Bundled Who-are-you profiles — used when Mongo UserType collection is empty */
 const FALLBACK_USER_TYPES = [
@@ -69,7 +71,16 @@ const catalogController = {
         Designation.find().sort({ title: 1 }).lean()
       ]);
 
-      const userTypes = userTypesDb.length ? userTypesDb : FALLBACK_USER_TYPES;
+      // Merge DB overrides onto fallback Who-are-you cards so a single admin
+      // photo update never hides the rest of the default profiles.
+      const byId = new Map((userTypesDb || []).map((u) => [String(u.id), u]));
+      const userTypes = FALLBACK_USER_TYPES.map((fb) => {
+        const row = byId.get(String(fb.id));
+        return row ? { ...fb, ...row } : fb;
+      });
+      for (const row of userTypesDb || []) {
+        if (!userTypes.some((u) => String(u.id) === String(row.id))) userTypes.push(row);
+      }
 
       return res.json({
         success: true,
@@ -82,7 +93,7 @@ const catalogController = {
           userTypes: userTypes.length,
           industries: industries.length,
           designations: designations.length,
-          userTypesSource: userTypesDb.length ? 'db' : 'fallback'
+          userTypesSource: userTypesDb.length ? 'db+fallback' : 'fallback'
         }
       });
     } catch (err) {
@@ -107,6 +118,136 @@ const catalogController = {
     } catch (err) {
       console.error('Designations fetch error:', err);
       return res.status(500).json({ success: false, message: 'Server error', data: [] });
+    }
+  },
+
+  /**
+   * PATCH /api/catalog/admin/photo
+   * Update Who-are-you / industry / designation / category images from Admin.
+   * Body: { kind, id, categoryId?, photoDataUri? | photoUrl? }
+   */
+  async updateCatalogPhoto(req, res) {
+    try {
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const body = req.body || {};
+      const kind = String(body.kind || '').trim().toLowerCase();
+      const id = String(body.id || '').trim();
+      const categoryId = String(body.categoryId || '').trim();
+      if (!['usertype', 'user-type', 'industry', 'designation', 'category'].includes(kind)) {
+        return res.status(400).json({
+          success: false,
+          message: 'kind must be userType, industry, designation, or category'
+        });
+      }
+      if (!id) {
+        return res.status(400).json({ success: false, message: 'id is required' });
+      }
+      if (kind === 'category' && !categoryId) {
+        return res.status(400).json({
+          success: false,
+          message: 'categoryId is required when kind=category'
+        });
+      }
+
+      let photoUrl = String(body.photoUrl || '').trim();
+      const dataUri = String(body.photoDataUri || body.dataUri || '').trim();
+      if (dataUri.startsWith('data:image')) {
+        if (!isCloudinaryReady()) {
+          return res.status(503).json({
+            success: false,
+            message: 'Cloudinary is not configured on the server'
+          });
+        }
+        const folder =
+          kind === 'industry'
+            ? 'frenvi/industries'
+            : kind === 'designation' || kind === 'category'
+              ? 'frenvi/designations'
+              : 'frenvi/user-types';
+        const publicId =
+          kind === 'category'
+            ? `${id}-${categoryId}`.slice(0, 80)
+            : id.slice(0, 80);
+        const uploaded = await uploadDataUri(dataUri, { folder, publicId });
+        photoUrl = deliveryUrl(uploaded.publicId, 'f_auto,q_auto,c_fill,w_640,h_480') || uploaded.url;
+      }
+      if (!photoUrl || !/^https?:\/\//i.test(photoUrl)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Provide photoDataUri (image upload) or a valid photoUrl'
+        });
+      }
+
+      const normKind = kind === 'user-type' ? 'usertype' : kind;
+
+      if (normKind === 'usertype') {
+        const fallback = FALLBACK_USER_TYPES.find((u) => u.id === id);
+        let doc = await UserType.findOne({ id });
+        if (!doc && fallback) {
+          doc = new UserType({
+            id: fallback.id,
+            title: fallback.title,
+            desc: fallback.desc || '',
+            icon: fallback.icon || '',
+            photo: photoUrl
+          });
+        } else if (!doc) {
+          return res.status(404).json({ success: false, message: 'User type not found' });
+        } else {
+          doc.photo = photoUrl;
+        }
+        await doc.save();
+        return res.json({ success: true, data: doc.toObject(), kind: 'userType' });
+      }
+
+      if (normKind === 'industry') {
+        const doc = await Industry.findOne({ id });
+        if (!doc) {
+          return res.status(404).json({ success: false, message: 'Industry not found' });
+        }
+        doc.photo = photoUrl;
+        await doc.save();
+        return res.json({ success: true, data: doc.toObject(), kind: 'industry' });
+      }
+
+      if (normKind === 'designation') {
+        const doc = await Designation.findOne({ id });
+        if (!doc) {
+          return res.status(404).json({ success: false, message: 'Designation not found' });
+        }
+        doc.photo = photoUrl;
+        await doc.save();
+        return res.json({ success: true, data: doc.toObject(), kind: 'designation' });
+      }
+
+      // category photo inside a designation
+      const desig = await Designation.findOne({ id });
+      if (!desig) {
+        return res.status(404).json({ success: false, message: 'Designation not found' });
+      }
+      const cats = Array.isArray(desig.categories) ? desig.categories : [];
+      const idx = cats.findIndex((c) => String(c.id) === categoryId);
+      if (idx < 0) {
+        return res.status(404).json({ success: false, message: 'Category not found on designation' });
+      }
+      cats[idx].photo = photoUrl;
+      desig.categories = cats;
+      desig.markModified('categories');
+      await desig.save();
+      return res.json({
+        success: true,
+        data: desig.toObject(),
+        kind: 'category',
+        categoryId
+      });
+    } catch (err) {
+      console.error('updateCatalogPhoto error:', err);
+      return res.status(500).json({
+        success: false,
+        message: err.message || 'Failed to update catalog image'
+      });
     }
   }
 };

@@ -116,6 +116,42 @@ const userDataController = {
     }
   },
 
+  /**
+   * DELETE /api/users/me — permanently remove this account (phone freed for re-register).
+   */
+  async deleteMe(req, res) {
+    try {
+      const phone = resolvePhone(req);
+      if (phone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Valid phone required' });
+      }
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const user = await findUser(phone);
+      if (!user) {
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+      // Free the phone for a fresh signup; keep a tombstone row for audit.
+      const tombstonePhone = ('del_' + Date.now().toString(36) + '_' + phone).slice(0, 40);
+      user.phone = tombstonePhone;
+      user.refreshTokenHash = '';
+      user.refreshTokenExpiresAt = null;
+      user.deviceSessions = [];
+      user.name = 'Deleted user';
+      user.upiId = '';
+      user.notifications = [];
+      user.pendingTopups = [];
+      user.pendingSharePays = [];
+      await user.save();
+      console.log(`🗑️ [USER] deleteMe oldPhone=${phone} tombstone=${tombstonePhone}`);
+      return res.json({ success: true, message: 'Account deleted' });
+    } catch (err) {
+      console.error('deleteMe error:', err);
+      return res.status(500).json({ success: false, message: 'Server error' });
+    }
+  },
+
   async updateMe(req, res) {
     try {
       const body = req.body || {};
@@ -240,36 +276,55 @@ const userDataController = {
 
       // Stored newest-first. Do not reverse — that was returning the oldest rows and hiding new payments.
       let payouts = Array.isArray(user.payouts) ? user.payouts.slice(0, 40) : [];
-      // Fill missing hours from linked Boon duration (older fee rows often stored hours: 0)
+      // Fill missing hours / pricing from linked Boon (older fee rows lack posterPays / hours)
       try {
         const needIds = [
           ...new Set(
             payouts
-              .filter((p) => !(Number(p.hours) > 0) && String(p.shiftId || '').trim())
+              .filter((p) => String(p.shiftId || '').trim())
               .map((p) => String(p.shiftId).trim())
           )
         ];
         if (needIds.length) {
           const shifts = await Shift.find({ _id: { $in: needIds } })
-            .select('_id durationHours hours')
+            .select('_id durationHours hours pay posterPays frenviFee role startTime endTime date shiftDateIso')
             .lean()
             .catch(() => []);
           const byId = {};
           (shifts || []).forEach((s) => {
-            const h = Number(s.durationHours || s.hours) || 0;
-            if (h > 0) byId[String(s._id)] = h;
+            byId[String(s._id)] = s;
           });
           payouts = payouts.map((p) => {
             const row = p && p.toObject ? p.toObject() : { ...p };
+            const s = byId[String(row.shiftId || '')];
+            if (!s) return row;
             if (!(Number(row.hours) > 0)) {
-              const h = byId[String(row.shiftId || '')];
+              const h = Number(s.durationHours || s.hours) || 0;
               if (h > 0) row.hours = h;
+            }
+            if (!(Number(row.doerPay) > 0) && Number(s.pay) > 0) row.doerPay = Math.round(Number(s.pay));
+            if (!(Number(row.posterPays) > 0) && Number(s.posterPays) > 0) {
+              row.posterPays = Math.round(Number(s.posterPays));
+            }
+            if (!(Number(row.frenviFee) > 0) && Number(s.frenviFee) > 0) {
+              row.frenviFee = Math.round(Number(s.frenviFee));
+            }
+            if (!(Number(row.posterPays) > 0) && Number(row.doerPay) > 0) {
+              const fee = Math.abs(Number(row.amount) || 0) || Number(row.frenviFee) || 0;
+              if (fee > 0) row.posterPays = Math.round(Number(row.doerPay) + fee);
+            }
+            if (!String(row.designation || '').trim() && s.role) row.designation = String(s.role);
+            if (!String(row.role || '').trim() && s.role) row.role = String(s.role);
+            if (!String(row.startTime || '').trim() && s.startTime) row.startTime = String(s.startTime);
+            if (!String(row.endTime || '').trim() && s.endTime) row.endTime = String(s.endTime);
+            if (!String(row.shiftDate || '').trim()) {
+              row.shiftDate = String(s.date || s.shiftDateIso || '').trim();
             }
             return row;
           });
         }
       } catch (enrichErr) {
-        console.warn('wallet payout hours enrich failed:', enrichErr && enrichErr.message);
+        console.warn('wallet payout enrich failed:', enrichErr && enrichErr.message);
       }
       const now = new Date();
       const thisMonth = monthKey(now);
