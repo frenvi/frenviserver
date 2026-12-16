@@ -3360,10 +3360,15 @@ const shiftController = {
             shiftId: String(shift._id || ''),
             brand: shift.brand || 'Frenvi',
             role: 'Late cancellation',
+            kind: 'late_cancel',
             amount: -lateFee,
             hours: 0,
             paidAt: new Date(),
             note: `Outstanding −₹${lateFee} · cancel after grace · ${shift.brand || 'boon'}`,
+            designation: String(shift.role || shift.designationTitle || '').trim(),
+            startTime: String(shift.startTime || '').trim(),
+            endTime: String(shift.endTime || '').trim(),
+            shiftDate: String(shift.date || shift.shiftDateIso || '').trim(),
             side: 'poster'
           });
           pushUserNotification(poster, {

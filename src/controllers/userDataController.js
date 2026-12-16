@@ -353,6 +353,10 @@ const userDataController = {
           });
           payouts = payouts.map((p) => {
             const row = p && p.toObject ? p.toObject() : { ...p };
+            // Cancellation / settlement rows are NOT boon earnings — never copy Boon pricing onto them
+            if (/^(late_cancel|late_cancel_paid|task_fee_settle)$/.test(String(row.kind || '')) || /late cancel|settlement/i.test(String(row.role || ''))) {
+              return row;
+            }
             const s = byId[String(row.shiftId || '')];
             if (!s) return row;
             if (!(Number(row.hours) > 0)) {
@@ -541,6 +545,7 @@ const userDataController = {
           shiftId: '',
           brand: 'Frenvi',
           role: 'Late cancellation paid',
+          kind: 'late_cancel_paid',
           amount: -posterPending,
           hours: 0,
           paidAt: new Date(),

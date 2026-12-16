@@ -11,6 +11,8 @@ const PayoutSchema = new mongoose.Schema(
     note: { type: String, default: '' },
     /** doer | poster | wallet — keeps each Payments tab on its own history */
     side: { type: String, default: '' },
+    /** late_cancel | late_cancel_paid | task_fee_settle … — drives the receipt layout */
+    kind: { type: String, default: '' },
     /** Pricing snapshot for Gross / fees / Net display */
     doerPay: { type: Number, default: 0 },
     posterPays: { type: Number, default: 0 },

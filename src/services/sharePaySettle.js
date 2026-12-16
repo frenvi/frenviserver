@@ -97,6 +97,7 @@ async function applySharePaySettlement({ linkId, amountPaid, phoneHint, sideHint
       shiftId: '',
       brand: 'Frenvi',
       role: 'Late cancellation paid',
+      kind: 'late_cancel_paid',
       amount: -clearedPoster,
       hours: 0,
       paidAt: new Date(),
