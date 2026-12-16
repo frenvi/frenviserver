@@ -73,6 +73,9 @@ const ShiftSchema = new mongoose.Schema(
     boosted: { type: Boolean, default: false, index: true },
     boostedAt: { type: Date, default: null },
     boostExtraPay: { type: Number, default: 0 },
+    /** Who cancelled it (kept so accepted doers can still see "Poster cancelled this boon") */
+    cancelledBy: { type: String, enum: ['', 'POSTER', 'ADMIN'], default: '' },
+    cancelledAt: { type: Date, default: null },
     noShowPenaltyApplied: { type: Boolean, default: false },
     noShowPenaltyAmount: { type: Number, default: 0 },
     urgent: { type: Boolean, default: false },

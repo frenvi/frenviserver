@@ -588,6 +588,7 @@ async function expireFinishedShifts() {
         }
 
         await shift.save();
+        broadcastShiftEvent(shift, 'expired', [], true);
       }
     }
   } catch (e) { /* ignore */ }
@@ -600,15 +601,28 @@ async function promoteScheduledShifts() {
       status: 'SCHEDULED',
       scheduledAt: { $lte: new Date() }
     }).limit(50);
-    for (const shift of due) {
-      shift.status = 'LIVE';
-      shift.active = true;
-      await shift.save();
+    for (const cand of due) {
+      const shift = await Shift.findOneAndUpdate(
+        { _id: cand._id, status: 'SCHEDULED' },
+        { $set: { status: 'LIVE', active: true } },
+        { new: true }
+      );
+      if (!shift) continue; // another worker already promoted it
       await notifyPosterBoonLive(shift);
       await notifyMatchingDoers(shift);
+      broadcastShiftEvent(shift, 'approved', [], true);
     }
     await expireFinishedShifts();
   } catch (e) { /* ignore */ }
+}
+
+/** Background tick: scheduled boons go live and finished boons drop off Home without anyone refreshing. */
+const SHIFT_TICK_MS = 20 * 1000;
+if (!process.env.NODE_APP_INSTANCE || process.env.NODE_APP_INSTANCE === '0') {
+  const tick = setInterval(() => {
+    promoteScheduledShifts().catch(() => {});
+  }, SHIFT_TICK_MS);
+  if (tick && typeof tick.unref === 'function') tick.unref();
 }
 
 /** Posters may only publish boons for today or tomorrow (IST). */
@@ -1173,6 +1187,10 @@ const shiftController = {
       console.log(
         `📝 [SHIFT] created id=${data._id} status=${status} brand=${doc.brand} pay=₹${pay} poster=${phone}`
       );
+
+      if (status === 'LIVE') {
+        broadcastShiftEvent(saved, 'created', [], true);
+      }
 
       if (status === 'PENDING_REVIEW') {
         try {
@@ -1921,7 +1939,10 @@ const shiftController = {
 
       let shifts = [];
       try {
-        shifts = await Shift.find({ posterPhone: phone }).sort({ createdAt: -1 }).limit(50).lean();
+        shifts = await Shift.find({ posterPhone: phone, status: { $ne: 'CANCELLED' } })
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean();
       } catch (e) {
         console.warn('getMyPostedShifts DB error:', e && e.message);
         shifts = [];
@@ -2136,6 +2157,13 @@ const shiftController = {
       }
       if (!shift) {
         return res.status(404).json({ success: false, message: 'Shift not found' });
+      }
+      if (shift.status === 'CANCELLED') {
+        return res.status(410).json({
+          success: false,
+          code: 'BOON_CANCELLED',
+          message: 'The poster has cancelled this boon'
+        });
       }
       if (shift.status === 'FILLED') {
         return res.status(409).json({ success: false, message: 'Shift already filled' });
@@ -3041,6 +3069,9 @@ const shiftController = {
       if (normalizePhone(shift.posterPhone) !== posterPhone) {
         return res.status(403).json({ success: false, message: 'Only the poster can cancel this boon' });
       }
+      if (shift.status === 'CANCELLED') {
+        return res.status(409).json({ success: false, message: 'This boon is already cancelled' });
+      }
       if (shift.workStatus === 'COMPLETED' || shift.workStatus === 'IN_PROGRESS') {
         return res.status(400).json({ success: false, message: 'Active or completed boon cannot be deleted' });
       }
@@ -3100,17 +3131,47 @@ const shiftController = {
       if (legacy.length === 10) affectedPhones.add(legacy);
 
       const shiftSnapshot = shift.toObject ? shift.toObject() : { ...shift };
-      await Shift.findByIdAndDelete(shift._id);
+      if (affectedPhones.size > 0) {
+        // Keep the record so accepted doers still see "Poster cancelled this boon" in My Boons
+        shift.status = 'CANCELLED';
+        shift.active = false;
+        shift.cancelledBy = 'POSTER';
+        shift.cancelledAt = new Date();
+        shift.boosted = false;
+        await shift.save();
+        shiftSnapshot.status = 'CANCELLED';
+      } else {
+        await Shift.findByIdAndDelete(shift._id);
+        shiftSnapshot.status = 'CANCELLED';
+      }
+
+      // Other doers (who never accepted) get NO cancel notice — and their old
+      // "new matching boon" alerts for this boon are removed so nothing stale is left.
+      try {
+        await User.updateMany(
+          {
+            phone: { $nin: [posterPhone, ...Array.from(affectedPhones)] },
+            'notifications.meta.shiftId': String(shiftSnapshot._id || '')
+          },
+          { $pull: { notifications: { 'meta.shiftId': String(shiftSnapshot._id || '') } } }
+        );
+      } catch (e) {
+        console.warn('poster-cancel: stale notification cleanup failed:', e && e.message);
+      }
 
       for (const p of affectedPhones) {
         try {
           const doer = await User.findOne({ phone: p });
           if (doer) {
             pushUserNotification(doer, {
-              title: 'Boon deleted by poster',
-              body: `${shiftSnapshot.brand || 'The poster'} deleted the ${shiftSnapshot.role || 'boon'}.`,
+              title: 'Boon cancelled by the poster',
+              body: `${shiftSnapshot.brand || 'The poster'} has cancelled the ${shiftSnapshot.role || 'boon'} you accepted. Check Home for other boons.`,
               type: 'shift',
-              meta: { shiftId: String(shiftSnapshot._id || '') }
+              meta: {
+                shiftId: String(shiftSnapshot._id || ''),
+                cancelledBy: 'POSTER',
+                redirect: 'my-shifts'
+              }
             });
             await doer.save();
           }

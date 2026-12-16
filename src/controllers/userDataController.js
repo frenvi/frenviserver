@@ -887,6 +887,7 @@ const userDataController = {
         query = {
           $or: [
             { acceptedBy: phone, status: 'CANCELLED' },
+            { 'acceptedWorkers.phone': phone, status: 'CANCELLED' },
             { cancelledByPhones: phone }
           ]
         };
