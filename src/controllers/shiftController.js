@@ -535,6 +535,13 @@ function getShiftEndMs(shift) {
   return Date.UTC(y, m - 1, d, hh, mm, 0, 0) - 5.5 * 60 * 60 * 1000;
 }
 
+/** A boon can only be accepted BEFORE its start time (optional grace via env, minutes). */
+const ACCEPT_GRACE_MS = Math.max(0, Number(process.env.BOON_ACCEPT_GRACE_MINUTES) || 0) * 60 * 1000;
+function boonHasStarted(shift, nowMs = Date.now()) {
+  const startMs = shiftStartMsFromDoc(shift);
+  return startMs != null && nowMs >= startMs + ACCEPT_GRACE_MS;
+}
+
 async function expireFinishedShifts() {
   try {
     if (!isConnected()) return;
@@ -545,7 +552,13 @@ async function expireFinishedShifts() {
     }).limit(200);
     for (const shift of open) {
       const endMs = getShiftEndMs(shift);
-      if (endMs != null && now >= endMs) {
+      const noTakers =
+        shift.status === 'LIVE' &&
+        !shift.acceptedBy &&
+        !(Array.isArray(shift.acceptedWorkers) && shift.acceptedWorkers.length);
+      const endedNow = endMs != null && now >= endMs;
+      const startedUntaken = noTakers && boonHasStarted(shift, now);
+      if (endedNow || startedUntaken) {
         shift.status = 'EXPIRED';
         shift.active = false;
 
@@ -908,6 +921,12 @@ const shiftController = {
       } catch (dbErr) {
         console.warn('getShifts DB error:', dbErr && dbErr.message);
         shifts = [];
+      }
+
+      // Work period already started → nobody can accept it, so it must not show
+      if (!status || status === 'LIVE') {
+        const nowMs = Date.now();
+        shifts = shifts.filter((shift) => !boonHasStarted(shift, nowMs));
       }
 
       if (workerGender) {
@@ -2225,6 +2244,13 @@ const shiftController = {
         }
         return res.status(409).json({ success: false, message: 'This boon has expired' });
       }
+      if (boonHasStarted(shift)) {
+        return res.status(409).json({
+          success: false,
+          code: 'BOON_STARTED',
+          message: `This boon has already started (${shift.startTime}). Boons can only be accepted before the start time.`
+        });
+      }
 
       const workerGender = normalizeGender(user.kycGender);
       if (workerGender && !shiftFitsGenderWindow(shift.startTime, shift.endTime, workerGender)) {
@@ -2389,9 +2415,8 @@ const shiftController = {
           const poster = await User.findOne({ phone: posterPhone });
           if (poster) {
             const posterAmt = Number(shift.posterPays || pay || 0);
-            const priceNote = posterAmt > pay
-              ? `Poster pays ₹${posterAmt.toLocaleString('en-IN')} · Doer gets ₹${pay.toLocaleString('en-IN')}`
-              : `₹${pay.toLocaleString('en-IN')}`;
+            // Only the doer's amount is shown in the notification
+            const priceNote = `₹${pay.toLocaleString('en-IN')}`;
             pushUserNotification(poster, {
               title: 'Somebody accepted your boon!',
               body: `${acceptor.name} accepted ${shift.role || 'your boon'} at ${shift.brand || 'your outlet'} (${priceNote}). Tap to view Responses.`,
