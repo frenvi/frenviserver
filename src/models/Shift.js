@@ -103,6 +103,9 @@ const ShiftSchema = new mongoose.Schema(
     acceptedByName: { type: String, default: '' },
     acceptedAt: { type: Date, default: null },
     cancelledByPhones: { type: [String], default: [] },
+    /** Doers whose platform fee is charged when the work is COMPLETED (not at acceptance). */
+    feeDeferredWorkers: { type: [String], default: [] },
+    feeChargedWorkers: { type: [String], default: [] },
     /** Acceptances for multi-person posts (up to workersNeeded). */
     acceptedWorkers: {
       type: [

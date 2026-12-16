@@ -383,6 +383,74 @@ async function syncUserAssessedDesignations(user, assessment) {
   return user;
 }
 
+/**
+ * Charge the doer's platform fee. Called when the work is COMPLETED (not when the boon is accepted).
+ * Paid from wallet when there is enough balance, otherwise added to pending dues in Payments.
+ */
+function chargeDoerPlatformFee(user, shift, info) {
+  const fee = Math.max(0, Math.round(Number(info.fee) || 0));
+  const pay = Number(info.pay) || 0;
+  const posterPaysAmt = Math.round(Number(info.posterPaysAmt) || pay + fee);
+  const feePercent = info.feePercent;
+  const hours = Number(info.hours) || 0;
+  const payoutMeta = {
+    shiftId: String(shift._id || ''),
+    brand: shift.brand || '',
+    role: shift.role || '',
+    amount: -fee,
+    hours,
+    paidAt: new Date(),
+    side: 'doer',
+    doerPay: pay,
+    posterPays: posterPaysAmt,
+    frenviFee: fee,
+    feePercent,
+    designation: String(shift.role || shift.designationTitle || '').trim(),
+    startTime: String(shift.startTime || '').trim(),
+    endTime: String(shift.endTime || '').trim(),
+    shiftDate: String(shift.date || shift.shiftDateIso || '').trim()
+  };
+  const wallet = Number(user.walletBalance) || 0;
+  user.payouts = user.payouts || [];
+  let paidFromWallet = 0;
+  let addedToPending = 0;
+  if (fee <= 0) return { paidFromWallet, addedToPending };
+  if (wallet >= fee) {
+    user.walletBalance = wallet - fee;
+    paidFromWallet = fee;
+    user.payouts.unshift({
+      ...payoutMeta,
+      note: `${feePercent}% platform fee for ${shift.brand || 'task'} (gross ₹${posterPaysAmt}, doer ₹${pay}, ${hours}h)`
+    });
+  } else {
+    user.taskFeePending = (Number(user.taskFeePending) || 0) + fee;
+    addedToPending = fee;
+    user.payouts.unshift({
+      ...payoutMeta,
+      note: `${feePercent}% platform fee pending (₹${fee}) for ${shift.brand || 'task'} (gross ₹${posterPaysAmt}, doer ₹${pay}, ${hours}h)`
+    });
+  }
+  return { paidFromWallet, addedToPending };
+}
+
+/** Fees already promised on boons accepted but not finished yet (counted toward the pending limit). */
+async function reservedDeferredFees(phone, excludeShiftId) {
+  try {
+    const rows = await Shift.find({
+      _id: { $ne: excludeShiftId },
+      feeDeferredWorkers: phone,
+      feeChargedWorkers: { $ne: phone },
+      $or: [{ acceptedBy: phone }, { 'acceptedWorkers.phone': phone }],
+      status: { $nin: ['CANCELLED', 'EXPIRED'] },
+      workStatus: { $ne: 'COMPLETED' }
+    })
+      .select('frenviFee')
+      .lean();
+    return (rows || []).reduce((s, r) => s + (Math.round(Number(r.frenviFee) || 0)), 0);
+  } catch (_) {
+    return 0;
+  }
+}
 /** Backfill assessed designations if older verified users are missing them. */
 async function ensureAssessedDesignations(user) {
   if (!user) return [];
@@ -2376,7 +2444,8 @@ const shiftController = {
       const feeQuote = await pricingService.acceptanceFeeForShift(shift);
       const fee = feeQuote.fee;
       const feePercent = feeQuote.feePercent;
-      if (pendingFees + fee > FEE_LIMIT) {
+      const reservedFees = await reservedDeferredFees(workerPhone, shift._id);
+      if (pendingFees + reservedFees + fee > FEE_LIMIT) {
         return res.status(402).json({
           success: false,
           code: 'FEE_LIMIT_REACHED',
@@ -2409,53 +2478,22 @@ const shiftController = {
         shift.status = 'FILLED';
         shift.active = false;
       }
+      // Platform fee is charged when the work is COMPLETED, not now
+      if (!Array.isArray(shift.feeDeferredWorkers)) shift.feeDeferredWorkers = [];
+      if (!shift.feeDeferredWorkers.includes(workerPhone)) shift.feeDeferredWorkers.push(workerPhone);
+      if (!(Number(shift.frenviFee) > 0)) shift.frenviFee = fee;
       await shift.save();
 
-      const wallet = Number(user.walletBalance) || 0;
-      let paidFromWallet = 0;
-      let addedToPending = fee;
+      const paidFromWallet = 0;
+      const addedToPending = 0;
       const posterPaysAmt = Math.round(Number(shift.posterPays || feeQuote.posterPays || 0) || (pay + fee));
-      const payoutMeta = {
-        shiftId: String(shift._id || ''),
-        brand: shift.brand || '',
-        role: shift.role || '',
-        amount: -fee,
-        hours: Number(feeQuote.hours) || 0,
-        paidAt: new Date(),
-        side: 'doer',
-        doerPay: pay,
-        posterPays: posterPaysAmt,
-        frenviFee: fee,
-        feePercent,
-        designation: String(shift.role || shift.designationTitle || '').trim(),
-        startTime: String(shift.startTime || '').trim(),
-        endTime: String(shift.endTime || '').trim(),
-        shiftDate: String(shift.date || shift.shiftDateIso || '').trim()
-      };
-      if (wallet >= fee) {
-        user.walletBalance = wallet - fee;
-        paidFromWallet = fee;
-        addedToPending = 0;
-        user.payouts = user.payouts || [];
-        user.payouts.unshift({
-          ...payoutMeta,
-          note: `${feePercent}% acceptance fee for ${shift.brand || 'task'} (gross ₹${posterPaysAmt}, doer ₹${pay}, ${feeQuote.hours}h)`
-        });
-      } else {
-        user.taskFeePending = pendingFees + fee;
-        user.payouts = user.payouts || [];
-        user.payouts.unshift({
-          ...payoutMeta,
-          note: `${feePercent}% acceptance fee pending (₹${fee}) for ${shift.brand || 'task'} (gross ₹${posterPaysAmt}, doer ₹${pay}, ${feeQuote.hours}h)`
-        });
-      }
 
       user.notifications = user.notifications || [];
       user.notifications.unshift({
         title: `Task confirmed — you earn ₹${pay}`,
         body:
           `${shift.role || 'Shift'} at ${shift.brand || 'the outlet'}. Poster pays ₹${posterPaysAmt} · your earnings ₹${pay}. ` +
-          `The ₹${fee} platform fee is separate — it shows in your Payments and is NOT cut from your earnings.`,
+          `The ₹${fee} platform fee is added to your Payments after the work is done — it is NOT cut from your earnings.`,
         type: 'shift',
         unread: true,
         meta: {
@@ -2467,7 +2505,8 @@ const shiftController = {
           posterPays: posterPaysAmt,
           fee,
           feePercent,
-          feePaidFromWallet: paidFromWallet > 0,
+          feeDeferred: true,
+          feePaidFromWallet: false,
           redirect: 'my-shifts'
         },
         createdAt: new Date()
@@ -2518,8 +2557,8 @@ const shiftController = {
       return res.json({
         success: true,
         message: paidFromWallet
-          ? `Task accepted. You earn ₹${pay}. ₹${fee} platform fee was paid from your wallet.`
-          : `Task accepted. You earn ₹${pay}. ₹${fee} platform fee is separate and added to your Payments (clear it before ₹${FEE_LIMIT}).`,
+          ? `Task accepted. You earn ₹${pay}.`
+          : `Task accepted. You earn ₹${pay}. The ₹${fee} platform fee is added to your Payments after the work is done.`,
         data: {
           shift: shift.toObject ? shift.toObject() : shift,
           acceptedAt: new Date(),
@@ -3012,6 +3051,44 @@ const shiftController = {
       shift.endOtpCode = '';
       shift.endOtpHash = '';
       shift.endOtpExpires = null;
+      // Work is done → NOW the platform fee goes to the doer's Payments (wallet or pending dues)
+      let feeCharged = 0;
+      try {
+        if (!Array.isArray(shift.feeChargedWorkers)) shift.feeChargedWorkers = [];
+        const deferred = Array.isArray(shift.feeDeferredWorkers) ? shift.feeDeferredWorkers : [];
+        if (deferred.includes(phone) && !shift.feeChargedWorkers.includes(phone)) {
+          const worker = await User.findOne({ phone });
+          if (worker) {
+            const q = await pricingService.acceptanceFeeForShift(shift);
+            const pay = Number(shift.pay) || 0;
+            const posterPaysAmt = Math.round(Number(shift.posterPays) || pay + q.fee);
+            const r = chargeDoerPlatformFee(worker, shift, {
+              fee: q.fee,
+              pay,
+              posterPaysAmt,
+              feePercent: q.feePercent,
+              hours: q.hours
+            });
+            worker.notifications = worker.notifications || [];
+            worker.notifications.unshift({
+              title: `Work done — ₹${q.fee} platform fee added`,
+              body: r.paidFromWallet > 0
+                ? `₹${q.fee} platform fee for ${shift.brand || 'your boon'} was paid from your wallet. You earned ₹${pay}.`
+                : `₹${q.fee} platform fee for ${shift.brand || 'your boon'} is added to your Payments. You earned ₹${pay} — the fee is not cut from it.`,
+              type: 'pay',
+              unread: true,
+              meta: { kind: 'platform_fee', shiftId: String(shift._id || ''), fee: q.fee },
+              createdAt: new Date()
+            });
+            if (worker.notifications.length > 50) worker.notifications = worker.notifications.slice(0, 50);
+            await worker.save();
+            shift.feeChargedWorkers.push(phone);
+            feeCharged = q.fee;
+          }
+        }
+      } catch (feeErr) {
+        console.warn('⚠️ [END] platform fee charge failed:', feeErr && feeErr.message);
+      }
       shift.paymentStatus = 'PENDING_SELECTION';
       shift.status = 'FILLED';
       shift.active = false;
@@ -3060,6 +3137,7 @@ const shiftController = {
           role: shift.role,
           paymentStatus: 'PENDING_SELECTION',
           openPaymentSelection: true,
+          platformFeeCharged: feeCharged,
           ...payAmounts
         }
       });

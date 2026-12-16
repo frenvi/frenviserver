@@ -63,6 +63,10 @@ const evaluationController = {
         passed = false;
       }
 
+      // The app treats any score above 30 as a real skill (Newbie 31-70, Skilled, Expert).
+      // Below that (<= 30) the doer fails and keeps whatever skill they already had.
+      const earnedSkill = totalScore > 30;
+
       const unlocked = passed ? UNLOCKED_SHIFTS_CATALOG : [];
 
       let evaluationRecord = null;
@@ -139,7 +143,7 @@ const evaluationController = {
             Array.isArray(targetUser.assessedDesignationIds) && targetUser.assessedDesignationIds.length > 0;
           targetUser.assessmentStatus = 'COMPLETED';
           // A failed re-assessment must not take away a skill the doer already earned
-          targetUser.verified = passed || (hadSkill && !!targetUser.verified);
+          targetUser.verified = earnedSkill || (hadSkill && !!targetUser.verified);
           const desigIds =
             targetAssessment && Array.isArray(targetAssessment.designationIds) && targetAssessment.designationIds.length
               ? targetAssessment.designationIds.map(String)
@@ -155,7 +159,7 @@ const evaluationController = {
           const prevSkill = (targetUser.skillEvaluation && targetUser.skillEvaluation.toObject
             ? targetUser.skillEvaluation.toObject()
             : targetUser.skillEvaluation) || {};
-          const keepPrevRole = !passed && hadSkill;
+          const keepPrevRole = !earnedSkill && hadSkill;
           targetUser.skillEvaluation = {
             score: totalScore,
             grade,
@@ -167,7 +171,7 @@ const evaluationController = {
             designationTitle: keepPrevRole ? (prevSkill.designationTitle || '') : (desigTitles[0] || '')
           };
           // Passed new assessment → the NEW skill replaces the old one (old skill vanishes)
-          if (passed && desigIds.length) {
+          if (earnedSkill && desigIds.length) {
             targetUser.assessedDesignationIds = [...new Set(desigIds.filter(Boolean))];
             targetUser.assessedDesignationTitles = [...new Set(desigTitles.filter(Boolean))];
           }
