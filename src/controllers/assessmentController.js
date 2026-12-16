@@ -2,6 +2,7 @@ const Assessment = require('../models/Assessment');
 const { expandDesignationIds } = require('../utils/designationEquivalence');
 const User = require('../models/User');
 const Evaluation = require('../models/Evaluation');
+const Shift = require('../models/Shift');
 const { isConnected } = require('../config/db');
 
 /** Failed or cut assessment lock. Absolute timestamp so closing the app does not pause it. */
@@ -97,6 +98,106 @@ const fallbackStore = {
   cooldownUntil: {}
 };
 
+// ── Re-assessment gate ────────────────────────────────────────────────────────
+// A doer who already holds a skill can only take another assessment ("+ Add via assessment")
+// after completing REASSESS_MIN_BOONS boons. First-time / failed-only users are not gated.
+const REASSESS_MIN_BOONS = 10;
+
+async function countCompletedBoons(phone) {
+  try {
+    return await Shift.countDocuments({
+      workStatus: 'COMPLETED',
+      $or: [{ acceptedBy: phone }, { 'acceptedWorkers.phone': phone }]
+    });
+  } catch (_) {
+    return 0;
+  }
+}
+
+/** { locked, hasSkill, done, required } — locked only when a skill is held and < 10 boons done. */
+async function reassessGate(phone, userDoc) {
+  const u = userDoc || (isConnected() ? await User.findOne({ phone }).select('assessedDesignationIds').lean() : null);
+  const hasSkill = !!(u && Array.isArray(u.assessedDesignationIds) && u.assessedDesignationIds.length > 0);
+  if (!hasSkill) return { locked: false, hasSkill: false, done: 0, required: REASSESS_MIN_BOONS };
+  const done = await countCompletedBoons(phone);
+  return { locked: done < REASSESS_MIN_BOONS, hasSkill: true, done, required: REASSESS_MIN_BOONS };
+}
+
+function reassessLockedResponse(res, gate) {
+  const left = Math.max(0, gate.required - gate.done);
+  return res.status(403).json({
+    success: false,
+    code: 'ASSESSMENT_LOCKED',
+    message: `Complete ${gate.required} boons to take another assessment — ${gate.done}/${gate.required} done, ${left} to go.`,
+    data: { boonsCompleted: gate.done, boonsRequired: gate.required }
+  });
+}
+// ── Stale booking cleanup ─────────────────────────────────────────────────────
+// A booking that was never completed (slot passed, instant request abandoned) used to stay
+// "active" forever, so the doer kept landing on "Assessment Confirmed" and could never start a
+// new assessment. Release anything that is clearly over.
+const INSTANT_STALE_MS = 30 * 60 * 1000;      // instant request older than this is abandoned
+const SLOT_STALE_MS = 60 * 60 * 1000;         // scheduled slot ended > 1 h ago
+const ACTIVE_BOOKING_STATUSES = ['CONFIRMED', 'CALL_ACTIVE', 'WAITING_QUEUE'];
+
+function slotStartMs(b) {
+  const date = String((b && b.scheduledDate) || '').slice(0, 10);
+  const m = String((b && b.slotTime) || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !m) return null;
+  let hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  const ap = (m[3] || '').toUpperCase();
+  if (ap === 'PM' && hh < 12) hh += 12;
+  if (ap === 'AM' && hh === 12) hh = 0;
+  const ms = Date.parse(`${date}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+05:30`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function isStaleBooking(b, now = Date.now()) {
+  if (!b) return false;
+  const start = slotStartMs(b);
+  if (start != null) return now > start + SLOT_STALE_MS;
+  const created = new Date(b.createdAt || b.updatedAt || 0).getTime();
+  return Number.isFinite(created) && created > 0 && now - created > INSTANT_STALE_MS;
+}
+
+async function releaseStaleBookings(phone) {
+  if (!phone || !isConnected()) return 0;
+  let released = 0;
+  try {
+    const rows = await Assessment.find({ userPhone: phone, status: { $in: ACTIVE_BOOKING_STATUSES } });
+    const user = await User.findOne({ phone });
+    for (const b of rows) {
+      if (!isStaleBooking(b)) continue;
+      b.status = 'CANCELLED';
+      await b.save();
+      released += 1;
+      delete fallbackStore.bookings[String(b._id)];
+    }
+    if (user) {
+      let dirty = false;
+      if (user.activeBookingId) {
+        const cur = await Assessment.findById(user.activeBookingId).select('status').lean();
+        if (!cur || !ACTIVE_BOOKING_STATUSES.includes(cur.status)) {
+          user.activeBookingId = null;
+          dirty = true;
+        }
+      }
+      const stillActive = await Assessment.exists({ userPhone: phone, status: { $in: ACTIVE_BOOKING_STATUSES } });
+      if (!stillActive && ['BOOKED', 'IN_PROGRESS', 'WAITING_QUEUE'].includes(String(user.assessmentStatus || ''))) {
+        const hasSkill = !!(user.skillEvaluation && (user.skillEvaluation.evaluatedAt || user.skillEvaluation.grade));
+        user.assessmentStatus = hasSkill ? 'COMPLETED' : 'NEW';
+        user.activeBookingId = null;
+        dirty = true;
+      }
+      if (dirty) await user.save();
+    }
+  } catch (e) {
+    console.warn('releaseStaleBookings:', e.message);
+  }
+  return released;
+}
+
 const assessmentController = {
   // 1. Get current user assessment status
   async getStatus(req, res) {
@@ -110,6 +211,7 @@ const assessmentController = {
       let user = null;
       let activeBooking = null;
 
+      await releaseStaleBookings(phone);
       if (isConnected()) {
         try {
           user = await User.findOne({ phone }).populate('activeBookingId');
@@ -123,7 +225,7 @@ const assessmentController = {
 
       if (!activeBooking) {
         const b = Object.values(fallbackStore.bookings).find(
-          (item) => item.userPhone === phone && item.status !== 'CANCELLED'
+          (item) => item.userPhone === phone && ACTIVE_BOOKING_STATUSES.includes(item.status) && !isStaleBooking(item)
         );
         if (b) activeBooking = b;
       }
@@ -145,10 +247,14 @@ const assessmentController = {
         ? rawSkill
         : null;
 
+      const gate = await reassessGate(phone, user);
       return res.json({
         success: true,
         data: {
           phone,
+          reassessLocked: gate.locked,
+          boonsCompleted: gate.done,
+          boonsRequired: gate.required,
           status: skillEvaluation ? status : (status === 'COMPLETED' ? 'NEW' : status),
           verified: !!(skillEvaluation && (user ? user.verified : (skillEvaluation.score || 0) > 30)),
           booking: activeBooking,
@@ -364,6 +470,11 @@ const assessmentController = {
 
       const slotKey = `${date}:${slotId}`;
 
+      await releaseStaleBookings(phone);
+      {
+        const gate = await reassessGate(phone);
+        if (gate.locked) return reassessLockedResponse(res, gate);
+      }
       // One active booking per user — reschedule instead of creating another
       try {
         const userActive = await Assessment.findOne({
@@ -409,7 +520,7 @@ const assessmentController = {
       }
 
       const assessor = ASSESSORS[Math.floor(Math.random() * ASSESSORS.length)];
-      const channelName = `frenvi_room_${Date.now()}_${Math.floor(Math.random()*1000)}`;
+      const channelName = `frenvi_room_${Date.now()}_${require('crypto').randomBytes(5).toString('hex')}`;
 
       let newBooking = null;
       try {
@@ -587,6 +698,11 @@ const assessmentController = {
       if (!phone) {
         return res.status(400).json({ success: false, message: 'Phone required' });
       }
+      await releaseStaleBookings(phone);
+      {
+        const gate = await reassessGate(phone);
+        if (gate.locked) return reassessLockedResponse(res, gate);
+      }
       const desigIds = Array.isArray(designationIds) && designationIds.length
         ? designationIds.map(String)
         : (designationId ? [String(designationId)] : []);
@@ -595,7 +711,7 @@ const assessmentController = {
         : (designationTitle ? [String(designationTitle)] : []);
       const primaryDesigId = desigIds[0] || designationId || 'general';
       const primaryDesigTitle = desigTitles.join(', ') || designationTitle || 'Retail & Store Associate';
-      const channelName = `frenvi_instant_${Date.now()}_${Math.floor(Math.random()*1000)}`;
+      const channelName = `frenvi_instant_${Date.now()}_${require('crypto').randomBytes(5).toString('hex')}`;
       const assessor = ASSESSORS[Math.floor(Math.random() * ASSESSORS.length)];
 
       let record = null;
@@ -706,8 +822,10 @@ const assessmentController = {
       const io = req.app.get('socketio');
       if (io) {
         const channel = record.channelName;
-        io.emit('assessment_accepted', record);
+        // Only the waiting candidate (their call room / own user room) — never everyone
         if (channel) io.to(channel).emit('assessment_accepted', record);
+        const acceptedPhone = String(record.userPhone || '').replace(/\D/g, '').slice(-10);
+        if (acceptedPhone.length === 10) io.to(`user:${acceptedPhone}`).emit('assessment_accepted', record);
         console.log(`✅ [SOCKET] Assessor accepted ${record.userName || record.userPhone}`);
       }
 

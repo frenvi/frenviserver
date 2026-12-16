@@ -36,5 +36,6 @@ router.post('/:id/confirm-start', requireAuth, shiftController.confirmStart);
 router.post('/:id/request-checkout', requireAuth, shiftController.requestCheckout);
 router.post('/:id/verify-end-otp', requireAuth, shiftController.verifyEndOtp);
 router.post('/:id/confirm-payment', requireAuth, shiftController.confirmPayment);
+router.post('/:id/poster-confirm-payment', requireAuth, shiftController.posterConfirmPayment);
 
 module.exports = router;

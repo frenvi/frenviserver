@@ -526,7 +526,14 @@ async function notifyMatchingDoers(shift, opts = {}) {
     verified: true,
     assessedDesignationIds: { $in: equivalentDesignationIds(designationId) }
   };
-  const excluded = [posterPhone, excludePhone].filter((p) => p.length === 10);
+  // Never notify the poster, the doer who just cancelled, doers who cancelled this boon earlier,
+  // or doers who already hold it
+  const alreadyOnBoon = [
+    ...(Array.isArray(shift.cancelledByPhones) ? shift.cancelledByPhones : []),
+    ...(Array.isArray(shift.acceptedWorkers) ? shift.acceptedWorkers.map((w) => w && w.phone) : []),
+    shift.acceptedBy
+  ].map(normalizePhone);
+  const excluded = [...new Set([posterPhone, excludePhone, ...alreadyOnBoon])].filter((p) => p.length === 10);
   if (excluded.length) query.phone = { $nin: excluded };
 
   const users = await User.find(query).limit(300);
@@ -1988,6 +1995,9 @@ const shiftController = {
       if (!shift.cancelledByPhones.includes(phone)) {
         shift.cancelledByPhones.push(phone);
       }
+      // Platform fee is only charged after the work is done — drop this doer's deferred fee
+      shift.feeDeferredWorkers = (shift.feeDeferredWorkers || []).filter((p) => normalizePhone(p) !== phone);
+      shift.markModified('feeDeferredWorkers');
       shift.markModified('acceptedWorkers');
       shift.markModified('cancelledByPhones');
       await shift.save();
@@ -2127,7 +2137,7 @@ const shiftController = {
 
       let shifts = [];
       try {
-        shifts = await Shift.find({ posterPhone: phone, status: { $ne: 'CANCELLED' } })
+        shifts = await Shift.find({ posterPhone: phone })
           .sort({ createdAt: -1 })
           .limit(50)
           .lean();
@@ -2465,25 +2475,94 @@ const shiftController = {
         name: user.name || 'Doer',
         acceptedAt: new Date()
       };
-      workers.push(acceptor);
-      shift.acceptedWorkers = workers;
-      shift.markModified('acceptedWorkers');
-      // Keep legacy single-slot fields for older clients
-      if (!shift.acceptedBy) {
-        shift.acceptedBy = workerPhone;
-        shift.acceptedByName = acceptor.name;
-        shift.acceptedAt = acceptor.acceptedAt;
-      }
-      if (workers.length >= needed) {
-        shift.status = 'FILLED';
-        shift.active = false;
-      }
-      // Platform fee is charged when the work is COMPLETED, not now
-      if (!Array.isArray(shift.feeDeferredWorkers)) shift.feeDeferredWorkers = [];
-      if (!shift.feeDeferredWorkers.includes(workerPhone)) shift.feeDeferredWorkers.push(workerPhone);
-      if (!(Number(shift.frenviFee) > 0)) shift.frenviFee = fee;
-      await shift.save();
 
+      // ── ATOMIC CLAIM ──────────────────────────────────────────────────────────
+      // Two doers tapping Accept at the same instant used to both pass the checks above
+      // (each read "slot free") and both got confirmed. The slot is now claimed in ONE
+      // database operation that only succeeds while a slot is still free, so exactly the
+      // first request wins and everyone else is told it was just taken.
+      const claimed = await Shift.findOneAndUpdate(
+        {
+          _id: shift._id,
+          status: { $nin: ['CANCELLED', 'EXPIRED', 'FILLED'] },
+          'acceptedWorkers.phone': { $ne: workerPhone },
+          acceptedBy: { $ne: workerPhone },
+          $expr: {
+            $lt: [
+              {
+                $max: [
+                  { $size: { $ifNull: ['$acceptedWorkers', []] } },
+                  { $cond: [{ $gt: [{ $strLenCP: { $ifNull: ['$acceptedBy', ''] } }, 0] }, 1, 0] }
+                ]
+              },
+              needed
+            ]
+          }
+        },
+        {
+          $push: { acceptedWorkers: acceptor },
+          // Platform fee is charged when the work is COMPLETED, not now
+          $addToSet: { feeDeferredWorkers: workerPhone }
+        },
+        { new: true }
+      );
+
+      if (!claimed) {
+        const fresh = await Shift.findById(shift._id).select('status acceptedBy acceptedWorkers').lean();
+        const mine =
+          fresh &&
+          (normalizePhone(fresh.acceptedBy) === workerPhone ||
+            (fresh.acceptedWorkers || []).some((w) => normalizePhone(w && w.phone) === workerPhone));
+        if (mine) {
+          return res.status(409).json({ success: false, message: 'You already accepted this shift' });
+        }
+        if (fresh && fresh.status === 'CANCELLED') {
+          return res.status(410).json({ success: false, code: 'BOON_CANCELLED', message: 'The poster has cancelled this boon' });
+        }
+        if (fresh && fresh.status === 'EXPIRED') {
+          return res.status(409).json({ success: false, message: 'This boon has expired' });
+        }
+        console.log(`⛔ [ACCEPT] shift=${shift._id} doer=${workerPhone} lost the race — already taken`);
+        return res.status(409).json({
+          success: false,
+          code: 'ALREADY_TAKEN',
+          message: 'Sorry — another doer accepted this boon just before you.'
+        });
+      }
+
+      // Legacy single-slot fields (older clients) — only the first doer sets them
+      await Shift.updateOne(
+        { _id: claimed._id, $or: [{ acceptedBy: null }, { acceptedBy: '' }, { acceptedBy: { $exists: false } }] },
+        { $set: { acceptedBy: workerPhone, acceptedByName: acceptor.name, acceptedAt: acceptor.acceptedAt } }
+      );
+      const nowFilled = (claimed.acceptedWorkers || []).length >= needed;
+      const extra = {};
+      if (nowFilled) {
+        extra.status = 'FILLED';
+        extra.active = false;
+      }
+      if (!(Number(claimed.frenviFee) > 0)) extra.frenviFee = fee;
+      if (Object.keys(extra).length) {
+        await Shift.updateOne({ _id: claimed._id, status: { $nin: ['CANCELLED', 'EXPIRED'] } }, { $set: extra });
+      }
+      shift = await Shift.findById(claimed._id);
+
+      // Boon is full → the other doers' "new matching boon" alerts for it are removed,
+      // so nobody keeps getting (or tapping) a boon that is already taken.
+      if (nowFilled) {
+        try {
+          const holders = (shift.acceptedWorkers || []).map((w) => normalizePhone(w && w.phone));
+          await User.updateMany(
+            {
+              phone: { $nin: [normalizePhone(shift.posterPhone), ...holders] },
+              'notifications.meta.shiftId': String(shift._id)
+            },
+            { $pull: { notifications: { 'meta.shiftId': String(shift._id), type: 'shift' } } }
+          );
+        } catch (cleanErr) {
+          console.warn('⚠️ [ACCEPT] stale alert cleanup failed:', cleanErr && cleanErr.message);
+        }
+      }
       const paidFromWallet = 0;
       const addedToPending = 0;
       const posterPaysAmt = Math.round(Number(shift.posterPays || feeQuote.posterPays || 0) || (pay + fee));
@@ -3220,6 +3299,53 @@ const shiftController = {
   },
 
   /**
+   * POST /api/shifts/:id/poster-confirm-payment
+   * Poster answers "Did you pay the doer?" (CASH or UPI) after the boon is COMPLETED.
+   */
+  async posterConfirmPayment(req, res) {
+    try {
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const phone = normalizePhone((req.auth && req.auth.phone) || (req.body && req.body.phone));
+      const method = String((req.body && req.body.method) || '').trim().toUpperCase();
+      if (phone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Auth phone required' });
+      }
+      if (method !== 'CASH' && method !== 'UPI') {
+        return res.status(400).json({ success: false, message: 'Select how you paid: CASH or UPI' });
+      }
+      const shift = await Shift.findById(req.params.id);
+      if (!shift) return res.status(404).json({ success: false, message: 'Shift not found' });
+      if (normalizePhone(shift.posterPhone) !== phone) {
+        return res.status(403).json({ success: false, message: 'Not your boon' });
+      }
+      if (shift.workStatus !== 'COMPLETED') {
+        return res.status(400).json({ success: false, message: 'Boon is not completed yet' });
+      }
+      if (shift.posterPaymentStatus !== 'CONFIRMED') {
+        shift.posterPaymentStatus = 'CONFIRMED';
+        shift.posterPaymentMethod = method;
+        shift.posterPaymentConfirmedAt = new Date();
+        await shift.save();
+        broadcastShiftEvent(shift, 'poster_payment_confirmed', [phone]);
+      }
+      return res.json({
+        success: true,
+        message: 'Thanks — payment noted',
+        data: {
+          shiftId: String(shift._id),
+          posterPaymentStatus: 'CONFIRMED',
+          posterPaymentMethod: shift.posterPaymentMethod
+        }
+      });
+    } catch (err) {
+      console.error('posterConfirmPayment error:', err);
+      return res.status(500).json({ success: false, message: 'Server error saving payment' });
+    }
+  },
+
+  /**
    * Poster cancels an accepted worker from their boon (reopens the slot for other doers).
    * POST /api/shifts/:id/poster-cancel-worker
    */
@@ -3270,6 +3396,8 @@ const shiftController = {
       if (!shift.cancelledByPhones.includes(removePhone)) {
         shift.cancelledByPhones.push(removePhone);
       }
+      shift.feeDeferredWorkers = (shift.feeDeferredWorkers || []).filter((p) => normalizePhone(p) !== removePhone);
+      shift.markModified('feeDeferredWorkers');
       shift.markModified('acceptedWorkers');
       shift.markModified('cancelledByPhones');
       await shift.save();
@@ -3328,6 +3456,9 @@ const shiftController = {
       }
       if (shift.status === 'CANCELLED') {
         return res.status(409).json({ success: false, message: 'This boon is already cancelled' });
+      }
+      if (shift.status === 'EXPIRED') {
+        return res.status(409).json({ success: false, message: 'This boon has already expired' });
       }
       if (shift.workStatus === 'COMPLETED' || shift.workStatus === 'IN_PROGRESS') {
         return res.status(400).json({ success: false, message: 'Active or completed boon cannot be deleted' });
@@ -3395,19 +3526,16 @@ const shiftController = {
       if (legacy.length === 10) affectedPhones.add(legacy);
 
       const shiftSnapshot = shift.toObject ? shift.toObject() : { ...shift };
-      if (affectedPhones.size > 0) {
-        // Keep the record so accepted doers still see "Poster cancelled this boon" in My Boons
-        shift.status = 'CANCELLED';
-        shift.active = false;
-        shift.cancelledBy = 'POSTER';
-        shift.cancelledAt = new Date();
-        shift.boosted = false;
-        await shift.save();
-        shiftSnapshot.status = 'CANCELLED';
-      } else {
-        await Shift.findByIdAndDelete(shift._id);
-        shiftSnapshot.status = 'CANCELLED';
-      }
+      // Always keep the record (never hard-delete) so it shows in the poster's History as
+      // "Cancelled by you" — and accepted doers still see "Poster cancelled this boon".
+      shift.status = 'CANCELLED';
+      shift.active = false;
+      shift.cancelledBy = 'POSTER';
+      shift.cancelledAt = new Date();
+      shift.cancelFee = lateFee;
+      shift.boosted = false;
+      await shift.save();
+      shiftSnapshot.status = 'CANCELLED';
 
       // Other doers (who never accepted) get NO cancel notice — and their old
       // "new matching boon" alerts for this boon are removed so nothing stale is left.
@@ -3449,11 +3577,12 @@ const shiftController = {
       return res.json({
         success: true,
         message: lateFee
-          ? `Boon deleted. ₹${lateFee} late cancellation is due in Wallet — pay it before posting again.`
-          : 'Boon deleted successfully.',
+          ? `Boon cancelled. ₹${lateFee} late cancellation is due in Wallet — pay it before posting again.`
+          : 'Boon cancelled.',
         data: {
           shiftId: String(shiftSnapshot._id),
-          deleted: true,
+          deleted: false,
+          cancelled: true,
           lateCancel: !!lateFee,
           lateCancelFee: lateFee,
           posterPenaltyPending

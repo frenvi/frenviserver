@@ -197,20 +197,25 @@ io.on('connection', (socket) => {
   });
 
   // Candidate finishes assessment or assessor ends session
-  socket.on('finish_assessment', ({ roomId, evaluation }) => {
-    io.to(roomId).emit('assessment_completed', { evaluation });
-    io.emit('assessment_completed', { evaluation });
+  // Results / acceptance / call-end are private to the call room (and the candidate's own
+  // user room). They must NEVER be broadcast to every connected phone.
+  const phoneOf = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+
+  socket.on('finish_assessment', ({ roomId, evaluation, userPhone, assessmentId } = {}) => {
+    const phone = phoneOf(userPhone || (evaluation && evaluation.userPhone));
+    const payload = { evaluation, userPhone: phone, assessmentId: assessmentId ? String(assessmentId) : '' };
+    if (roomId) io.to(roomId).emit('assessment_completed', payload);
+    if (phone.length === 10) io.to(`user:${phone}`).emit('assessment_completed', payload);
   });
 
   socket.on('assessment_accepted', (payload) => {
-    io.emit('assessment_accepted', payload);
-    if (payload && payload.channelName) {
-      io.to(payload.channelName).emit('assessment_accepted', payload);
-    }
+    if (!payload) return;
+    if (payload.channelName) io.to(payload.channelName).emit('assessment_accepted', payload);
+    const phone = phoneOf(payload.userPhone);
+    if (phone.length === 10) io.to(`user:${phone}`).emit('assessment_accepted', payload);
   });
 
   socket.on('call_ended', (payload) => {
-    io.emit('call_ended', payload);
     if (payload && payload.channelName) {
       io.to(payload.channelName).emit('call_ended', payload);
     }

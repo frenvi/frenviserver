@@ -76,6 +76,8 @@ const ShiftSchema = new mongoose.Schema(
     /** Who cancelled it (kept so accepted doers can still see "Poster cancelled this boon") */
     cancelledBy: { type: String, enum: ['', 'POSTER', 'ADMIN'], default: '' },
     cancelledAt: { type: Date, default: null },
+    /** Late-cancel charge applied to the poster when they cancelled (0 = free cancel) */
+    cancelFee: { type: Number, default: 0 },
     noShowPenaltyApplied: { type: Boolean, default: false },
     noShowPenaltyAmount: { type: Number, default: 0 },
     urgent: { type: Boolean, default: false },
@@ -160,7 +162,19 @@ const ShiftSchema = new mongoose.Schema(
       enum: ['', 'CASH', 'UPI'],
       default: ''
     },
-    paymentConfirmedAt: { type: Date, default: null }
+    paymentConfirmedAt: { type: Date, default: null },
+    /** Poster's own "did you pay?" answer after COMPLETED */
+    posterPaymentStatus: {
+      type: String,
+      enum: ['NONE', 'CONFIRMED'],
+      default: 'NONE'
+    },
+    posterPaymentMethod: {
+      type: String,
+      enum: ['', 'CASH', 'UPI'],
+      default: ''
+    },
+    posterPaymentConfirmedAt: { type: Date, default: null }
   },
   { timestamps: true }
 );

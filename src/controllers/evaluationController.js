@@ -214,12 +214,22 @@ const evaluationController = {
       const io = req.app.get('socketio');
       if (io) {
         const roomTarget = assessmentId || userPhone;
-        io.emit(`evaluation_${roomTarget}`, evaluationRecord);
-        io.emit('assessment_completed', {
-          assessmentId,
-          userPhone: targetUser ? targetUser.phone : userPhone,
+        const notifyPhone = String((targetUser && targetUser.phone) || userPhone || '')
+          .replace(/\D/g, '')
+          .slice(-10);
+        const completedPayload = {
+          assessmentId: assessmentId ? String(assessmentId) : '',
+          userPhone: notifyPhone,
           evaluation: evaluationRecord
-        });
+        };
+        // Deliver ONLY to the evaluated person (their private user room + their call room).
+        // A global io.emit made every phone on the assessment screen show this score.
+        if (notifyPhone) {
+          io.to(`user:${notifyPhone}`).emit('assessment_completed', completedPayload);
+          io.to(`user:${notifyPhone}`).emit(`evaluation_${roomTarget}`, evaluationRecord);
+        }
+        const callChannel = targetAssessment && targetAssessment.channelName;
+        if (callChannel) io.to(String(callChannel)).emit('assessment_completed', completedPayload);
         console.log(`📡 [SOCKET] Dispatched evaluation for ${roomTarget}: ${totalScore}/100 (${grade})`);
       }
 
