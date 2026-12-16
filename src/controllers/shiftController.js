@@ -1226,6 +1226,53 @@ const shiftController = {
   /**
    * GET /api/shifts/admin/pending — boons awaiting Frenvi approval
    */
+  /** Admin: every boon ever posted, with a lifecycle stage + counts per stage. */
+  async getAdminAllBoons(req, res) {
+    try {
+      await promoteScheduledShifts();
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const shifts = await Shift.find({ status: { $ne: 'DRAFT' } })
+        .select('-startOtp -startOtpExpires -endOtpHash -endOtpCode -endOtpExpires')
+        .sort({ createdAt: -1 })
+        .limit(1000)
+        .lean();
+
+      const stageOf = (s) => {
+        const ws = String(s.workStatus || 'NONE');
+        if (s.status === 'REJECTED') return 'rejected';
+        if (s.status === 'CANCELLED') return 'cancelled';
+        if (s.status === 'PENDING_REVIEW' || s.status === 'NEEDS_CHANGES') return 'pending';
+        if (s.status === 'SCHEDULED') return 'scheduled';
+        if (ws === 'COMPLETED') return 'completed';
+        if (ws === 'IN_PROGRESS' || ws === 'COMPLETION_PENDING') return 'ongoing';
+        if (s.status === 'EXPIRED') return 'expired';
+        if (s.status === 'FILLED') return 'filled';
+        if (s.status === 'LIVE') return 'live';
+        return 'other';
+      };
+
+      const counts = { all: shifts.length };
+      const data = shifts.map((s) => {
+        const stage = stageOf(s);
+        counts[stage] = (counts[stage] || 0) + 1;
+        const workers = Array.isArray(s.acceptedWorkers) ? s.acceptedWorkers : [];
+        return {
+          ...s,
+          id: String(s._id),
+          stage,
+          acceptedCount: workers.length,
+          photo: resolveShiftImage(s)
+        };
+      });
+      return res.json({ success: true, data, counts });
+    } catch (err) {
+      console.error('Admin all boons error:', err);
+      return res.status(500).json({ success: false, message: 'Server error' });
+    }
+  },
+
   async getPendingReview(req, res) {
     try {
       await promoteScheduledShifts();

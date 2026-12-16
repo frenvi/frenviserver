@@ -8,6 +8,7 @@ router.get('/', optionalAuth, shiftController.getShifts);
 
 // Admin boon review & reports (staff panel)
 router.get('/admin/pending', shiftController.getPendingReview);
+router.get('/admin/all', shiftController.getAdminAllBoons);
 router.get('/admin/reports', shiftController.getAdminReports);
 router.patch('/admin/reports/:reportId', shiftController.updateAdminReport);
 router.put('/admin/:id', shiftController.adminUpdateShift);
