@@ -1537,7 +1537,20 @@ const userDataController = {
           btn.disabled=false; btn.textContent='Pay now';
           return;
         }
-        window.location.href=${JSON.stringify(thanks)};
+        // Only a real payment result goes to the thanks page. With redirectTarget _self the SDK
+        // resolves while the browser is still navigating to Cashfree — do NOT bounce back to
+        // "thanks" then (that made checkout open and instantly close).
+        if(result && result.paymentDetails){
+          window.location.href=${JSON.stringify(thanks)};
+          return;
+        }
+        btn.textContent='Opening Cashfree…';
+        setTimeout(function(){
+          // Still on this page after a few seconds → checkout did not open; let the user retry
+          btn.disabled=false; btn.textContent='Pay now';
+          err.style.display='block';
+          err.textContent='Checkout did not open. Tap Pay now to try again, or open this link in Chrome.';
+        }, 6000);
       })
       .catch(function(e){
         err.style.display='block';
