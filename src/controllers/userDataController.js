@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const { expandDesignationIds } = require('../utils/designationEquivalence');
 const Shift = require('../models/Shift');
 const { isConnected } = require('../config/db');
 const { isConfirmedUnderage, normalizeAdultFlag } = require('../utils/ageFromDob');
@@ -59,9 +60,7 @@ function publicUser(user) {
     verified: !!u.verified,
     assessmentStatus: u.assessmentStatus || 'NEW',
     skillEvaluation: u.skillEvaluation || {},
-    assessedDesignationIds: Array.isArray(u.assessedDesignationIds)
-      ? u.assessedDesignationIds
-      : [],
+    assessedDesignationIds: expandDesignationIds(u.assessedDesignationIds),
     assessedDesignationTitles: Array.isArray(u.assessedDesignationTitles)
       ? u.assessedDesignationTitles
       : [],

@@ -1,4 +1,5 @@
 const Assessment = require('../models/Assessment');
+const { expandDesignationIds } = require('../utils/designationEquivalence');
 const User = require('../models/User');
 const Evaluation = require('../models/Evaluation');
 const { isConnected } = require('../config/db');
@@ -155,9 +156,7 @@ const assessmentController = {
           cooldownUntil: (user && user.assessmentCooldownUntil)
             ? new Date(user.assessmentCooldownUntil).toISOString()
             : (fallbackStore.cooldownUntil[phone] || null),
-          assessedDesignationIds: (user && Array.isArray(user.assessedDesignationIds))
-            ? user.assessedDesignationIds
-            : [],
+          assessedDesignationIds: expandDesignationIds(user && user.assessedDesignationIds),
           assessedDesignationTitles: (user && Array.isArray(user.assessedDesignationTitles))
             ? user.assessedDesignationTitles
             : []

@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const { expandDesignationIds } = require('../utils/designationEquivalence');
 const jwt = require('jsonwebtoken');
 const { isConnected } = require('../config/db');
 const { STAFF_ACCOUNTS, hashPassword, verifyPassword, publicStaff } = require('../data/staffAccounts');
@@ -273,9 +274,7 @@ const authController = {
           assessmentStatus: user.assessmentStatus,
           verified: user.verified,
           skillEvaluation: user.skillEvaluation || {},
-          assessedDesignationIds: Array.isArray(user.assessedDesignationIds)
-            ? user.assessedDesignationIds
-            : [],
+          assessedDesignationIds: expandDesignationIds(user.assessedDesignationIds),
           assessedDesignationTitles: Array.isArray(user.assessedDesignationTitles)
             ? user.assessedDesignationTitles
             : [],

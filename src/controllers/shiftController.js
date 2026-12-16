@@ -31,6 +31,7 @@ function broadcastShiftEvent(shift, eventType, extraPhones = [], refreshGlobal =
   } catch (_) {}
 }
 const { isConnected } = require('../config/db');
+const { expandDesignationIds, equivalentDesignationIds } = require('../utils/designationEquivalence');
 const { isConfirmedUnderage, MINOR_MESSAGE } = require('../utils/ageFromDob');
 const { indiaLocationError } = require('../utils/geoIndia');
 const {
@@ -417,7 +418,7 @@ async function notifyMatchingDoers(shift, opts = {}) {
 
   const query = {
     verified: true,
-    assessedDesignationIds: designationId
+    assessedDesignationIds: { $in: equivalentDesignationIds(designationId) }
   };
   const excluded = [posterPhone, excludePhone].filter((p) => p.length === 10);
   if (excluded.length) query.phone = { $nin: excluded };
@@ -854,7 +855,7 @@ const shiftController = {
             isVerified = user.verified || false;
             workerScore = (user.skillEvaluation && user.skillEvaluation.score) || 0;
             workerGender = normalizeGender(user.kycGender);
-            assessedDesignationIds = await ensureAssessedDesignations(user);
+            assessedDesignationIds = expandDesignationIds(await ensureAssessedDesignations(user));
             if (Number.isFinite(Number(user.lat)) && Number.isFinite(Number(user.lng))) {
               workerLat = Number(user.lat);
               workerLng = Number(user.lng);
