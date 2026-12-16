@@ -247,15 +247,53 @@ const MAX_BOON_HOURS = 9;
 const POST_LEAD_MINS = 15;
 
 /** Posters may only publish shifts inside 4:00 AM–10:00 PM, and not sooner than +15 min for today (IST). */
-function postingWindowError(startTime, endTime, shiftDateIso, dateLabel) {
+const SAME_DAY_MSG = 'Jobs must start and finish on the same day. Please select a shorter duration.';
+
+/**
+ * Hours for a posting. Always derived from the real start/end window so the price can never
+ * drift from the scheduled time (clients may not send, or may send a stale, durationHours).
+ */
+function scheduledHoursFromTimes(startTime, endTime) {
+  const a = timeLabelToMinutes(startTime);
+  const b = timeLabelToMinutes(endTime);
+  if (a == null || b == null || b <= a) return null;
+  return (b - a) / 60;
+}
+
+/**
+ * SAME-DAY RULE: a boon starts and ends on the one selected IST calendar date.
+ * `extra` = { durationHours, shiftEndDateIso } (both optional).
+ */
+function postingWindowError(startTime, endTime, shiftDateIso, dateLabel, extra) {
   const start = timeLabelToMinutes(startTime);
   const end = timeLabelToMinutes(endTime);
   if (start == null || end == null) return 'Enter a valid start and end time';
-  if (start < 4 * 60 || end > 22 * 60 || end <= start) {
+
+  // An end date that differs from the start date is never allowed (no overnight jobs)
+  const startIsoDay = String(shiftDateIso || '').trim().slice(0, 10);
+  const endIsoDay = String((extra && extra.shiftEndDateIso) || '').trim().slice(0, 10);
+  if (endIsoDay && startIsoDay && endIsoDay !== startIsoDay) return SAME_DAY_MSG;
+
+  // A clock time earlier than the start can only mean "tomorrow" → block it
+  if (end < start) return SAME_DAY_MSG;
+  if (end === start) return 'End time must be later than start time';
+
+  // start + duration must not reach midnight
+  const durRaw = extra && extra.durationHours;
+  if (durRaw != null && durRaw !== '') {
+    const dur = Number(durRaw);
+    if (!Number.isFinite(dur) || dur <= 0) return 'Duration must be greater than zero';
+    if (start + dur * 60 >= 24 * 60) return SAME_DAY_MSG;
+    if (Math.abs(end - start - dur * 60) > 0.5) {
+      return 'Duration does not match the start and end time. Please re-select the duration.';
+    }
+  }
+
+  if (start < 4 * 60 || end > 22 * 60) {
     return 'Shifts can only be posted between 4:00 AM and 10:00 PM';
   }
-  if (end - start <= 0) {
-    return 'End time must be later than start time';
+  if ((end - start) % 60 !== 0) {
+    return 'Duration must be in whole hours (e.g. 4:30 PM – 5:30 PM).';
   }
   if (end - start < 60) {
     return 'Minimum 1 hour work required to post a boon (e.g., 4:30 PM – 5:30 PM)';
@@ -676,7 +714,10 @@ function validateCreatePayload(body) {
   const dateErr = postingDateError(body.shiftDateIso, body.date);
   if (dateErr) errors.push(dateErr);
   if (body.startTime && body.endTime) {
-    const windowErr = postingWindowError(body.startTime, body.endTime, body.shiftDateIso, body.date);
+    const windowErr = postingWindowError(body.startTime, body.endTime, body.shiftDateIso, body.date, {
+      durationHours: body.durationHours,
+      shiftEndDateIso: body.shiftEndDateIso
+    });
     if (windowErr) errors.push(windowErr);
   }
   if (body.durationHours != null) {
@@ -697,7 +738,11 @@ function validateCreatePayload(body) {
 }
 
 async function resolvePricingForPost(body, pay) {
-  const durationHours = Math.max(1, Math.min(MAX_BOON_HOURS, Number(body.durationHours) || 6));
+  const derivedHours = scheduledHoursFromTimes(body.startTime, body.endTime);
+  const durationHours = Math.max(
+    1,
+    Math.min(MAX_BOON_HOURS, Number(body.durationHours) || (derivedHours != null ? Math.round(derivedHours) : 6))
+  );
   const skillLevel = pricingService.normalizeSkill(body.skillLevel || body.skill || 'newbie');
   const quote = await pricingService.quote(durationHours, skillLevel, pay);
   if (Number(pay) < quote.floorPayout) {
@@ -1682,9 +1727,17 @@ const shiftController = {
         }
         shift.outletPhoto = outletPhoto;
       }
-      const windowErr = postingWindowError(shift.startTime, shift.endTime, shift.shiftDateIso, shift.date);
+      const windowErr = postingWindowError(shift.startTime, shift.endTime, shift.shiftDateIso, shift.date, {
+        durationHours: body.durationHours,
+        shiftEndDateIso: body.shiftEndDateIso
+      });
       if (windowErr) {
         return res.status(400).json({ success: false, message: windowErr });
+      }
+      if (body.startTime != null || body.endTime != null) {
+        // Times changed → duration (and therefore price) follows the real window
+        const derivedHrs = scheduledHoursFromTimes(shift.startTime, shift.endTime);
+        if (derivedHrs != null) body.durationHours = Math.round(derivedHrs);
       }
       if (body.durationHours != null) {
         shift.durationHours = Math.max(1, Math.min(MAX_BOON_HOURS, Number(body.durationHours) || shift.durationHours));
@@ -2789,13 +2842,29 @@ const shiftController = {
           const poster = await User.findOne({ phone: normalizePhone(shift.posterPhone) });
           if (poster) {
             poster.notifications = poster.notifications || [];
+            // Drop older checkout OTP notices for this boon so only the live code remains
+            poster.notifications = poster.notifications.filter(
+              (n) =>
+                !(
+                  n &&
+                  n.meta &&
+                  n.meta.kind === 'checkout_otp' &&
+                  String(n.meta.shiftId || '') === String(shift._id)
+                )
+            );
             poster.notifications.unshift({
-              title: 'Worker checkout OTP ready',
-              body: `${shift.acceptedByName || 'Worker'} requested checkout at ${
+              title: `Checkout OTP: ${otp}`,
+              body: `Tell ${shift.acceptedByName || 'the doer'} this code to finish the boon at ${
                 shift.brand || 'your outlet'
-              }. Open Responses and share the Worker Checkout OTP with them.`,
+              }.`,
               type: 'shift',
               unread: true,
+              meta: {
+                kind: 'checkout_otp',
+                shiftId: String(shift._id),
+                otp: String(otp),
+                brand: shift.brand || ''
+              },
               createdAt: new Date()
             });
             if (poster.notifications.length > 50) poster.notifications = poster.notifications.slice(0, 50);
@@ -2807,6 +2876,21 @@ const shiftController = {
       }
 
       broadcastShiftEvent(shift, 'checkout_requested', [phone]);
+
+      // Poster-only pop-up (any screen) with the live checkout OTP to read out to the doer
+      try {
+        if (shift.endOtpCode && shift.endOtpExpires && new Date(shift.endOtpExpires).getTime() > Date.now()) {
+          realtimeBus.emitToPhones([shift.posterPhone], 'poster:checkout_otp', {
+            shiftId: String(shift._id),
+            otp: String(shift.endOtpCode),
+            brand: shift.brand || '',
+            role: shift.role || '',
+            doerName: shift.acceptedByName || 'Doer',
+            expiresAt: shift.endOtpExpires,
+            ts: Date.now()
+          });
+        }
+      } catch (_) {}
       return res.json({
         success: true,
         message:
@@ -2936,7 +3020,15 @@ const shiftController = {
       try {
         const poster = await User.findOne({ phone: normalizePhone(shift.posterPhone) });
         if (poster) {
-          poster.notifications = poster.notifications || [];
+          poster.notifications = (poster.notifications || []).filter(
+            (n) =>
+              !(
+                n &&
+                n.meta &&
+                n.meta.kind === 'checkout_otp' &&
+                String(n.meta.shiftId || '') === String(shift._id)
+              )
+          );
           poster.notifications.unshift({
             title: 'Shift completed',
             body: `${shift.acceptedByName || 'Worker'} verified checkout at ${
@@ -3451,5 +3543,8 @@ const shiftController = {
     }
   }
 };
+
+// Exposed for scripts/test-schedule.js
+shiftController.__scheduling = { postingWindowError, scheduledHoursFromTimes, SAME_DAY_MSG };
 
 module.exports = shiftController;

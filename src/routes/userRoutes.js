@@ -15,6 +15,7 @@ router.get('/me', requireAuth, userDataController.getMe);
 router.patch('/me', requireAuth, userDataController.updateMe);
 router.delete('/me', requireAuth, userDataController.deleteMe);
 router.get('/wallet', requireAuth, userDataController.getWallet);
+router.get('/stats', requireAuth, userDataController.getDoerStats);
 router.post('/wallet/settle-fees', requireAuth, userDataController.settleTaskFees);
 router.post('/wallet/share-pay-link', requireAuth, userDataController.createSharePayLink);
 router.post('/wallet/topup', requireAuth, userDataController.topUpWallet);

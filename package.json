@@ -10,6 +10,7 @@
     "upload:catalog": "node scripts/upload-catalog-images.js",
     "rewrite:catalog-urls": "node scripts/rewrite-catalog-cloudinary-urls.js",
     "seed": "node scripts/seed-all.js",
+    "test:schedule": "node scripts/test-schedule.js",
     "test": "node scripts/test-kyc-digilocker.js",
     "test:kyc": "node scripts/test-kyc-digilocker.js",
     "test:kyc:otp-legacy": "node scripts/test-kyc-verify-retry.js",

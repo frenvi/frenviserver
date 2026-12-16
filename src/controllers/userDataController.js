@@ -250,6 +250,64 @@ const userDataController = {
     }
   },
 
+  /**
+   * GET /api/users/stats — real doer numbers for Profile + side bar:
+   *  boons completed, average rating given by posters (customers), recent reviews.
+   */
+  async getDoerStats(req, res) {
+    try {
+      const phone = resolvePhone(req);
+      if (phone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Valid phone required' });
+      }
+      if (!isConnected()) {
+        return res.status(503).json({ success: false, message: 'Database offline' });
+      }
+      const done = await Shift.find({
+        workStatus: 'COMPLETED',
+        $or: [{ acceptedBy: phone }, { 'acceptedWorkers.phone': phone }]
+      })
+        .select('brand role completedAt updatedAt workerRatings posterName')
+        .sort({ completedAt: -1, updatedAt: -1 })
+        .limit(500)
+        .lean();
+
+      let starSum = 0;
+      let ratingCount = 0;
+      const reviews = [];
+      done.forEach((s) => {
+        (Array.isArray(s.workerRatings) ? s.workerRatings : []).forEach((r) => {
+          if (normalizePhone(r && r.workerPhone) !== phone) return;
+          const stars = Number(r.stars);
+          if (!Number.isFinite(stars) || stars < 1 || stars > 5) return;
+          starSum += stars;
+          ratingCount += 1;
+          reviews.push({
+            stars,
+            comment: String(r.comment || '').trim(),
+            brand: s.brand || s.posterName || 'Poster',
+            role: s.role || '',
+            at: r.ratedAt || s.completedAt || s.updatedAt || null
+          });
+        });
+      });
+      reviews.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+
+      return res.json({
+        success: true,
+        data: {
+          boonsCompleted: done.length,
+          ratingAvg: ratingCount ? Math.round((starSum / ratingCount) * 10) / 10 : null,
+          ratingCount,
+          reviews: reviews.slice(0, 5)
+        }
+      });
+    } catch (err) {
+      console.error('getDoerStats error:', err);
+      return res.status(500).json({ success: false, message: 'Server error' });
+    }
+  },
+
   async getWallet(req, res) {
     try {
       const phone = resolvePhone(req);

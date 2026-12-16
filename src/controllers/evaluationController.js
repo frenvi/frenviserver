@@ -135,8 +135,11 @@ const evaluationController = {
 
         // Update User Profile
         if (targetUser) {
+          const hadSkill =
+            Array.isArray(targetUser.assessedDesignationIds) && targetUser.assessedDesignationIds.length > 0;
           targetUser.assessmentStatus = 'COMPLETED';
-          targetUser.verified = passed;
+          // A failed re-assessment must not take away a skill the doer already earned
+          targetUser.verified = passed || (hadSkill && !!targetUser.verified);
           const desigIds =
             targetAssessment && Array.isArray(targetAssessment.designationIds) && targetAssessment.designationIds.length
               ? targetAssessment.designationIds.map(String)
@@ -149,6 +152,10 @@ const evaluationController = {
               : targetAssessment && targetAssessment.designationTitle
                 ? [String(targetAssessment.designationTitle)]
                 : [];
+          const prevSkill = (targetUser.skillEvaluation && targetUser.skillEvaluation.toObject
+            ? targetUser.skillEvaluation.toObject()
+            : targetUser.skillEvaluation) || {};
+          const keepPrevRole = !passed && hadSkill;
           targetUser.skillEvaluation = {
             score: totalScore,
             grade,
@@ -156,9 +163,10 @@ const evaluationController = {
             evaluatedBy: assessorName || 'Priya Sharma',
             evaluatedAt: new Date(),
             feedback: evaluationRecord.feedback,
-            designationId: desigIds[0] || '',
-            designationTitle: desigTitles[0] || ''
+            designationId: keepPrevRole ? (prevSkill.designationId || '') : (desigIds[0] || ''),
+            designationTitle: keepPrevRole ? (prevSkill.designationTitle || '') : (desigTitles[0] || '')
           };
+          // Passed new assessment → the NEW skill replaces the old one (old skill vanishes)
           if (passed && desigIds.length) {
             targetUser.assessedDesignationIds = [...new Set(desigIds.filter(Boolean))];
             targetUser.assessedDesignationTitles = [...new Set(desigTitles.filter(Boolean))];
