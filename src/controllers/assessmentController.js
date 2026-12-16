@@ -225,10 +225,8 @@ const assessmentController = {
         ]);
         if (designations.length) {
           // Keep Who-are-you cubes filled even if UserType collection was never seeded
-          const { FALLBACK_USER_TYPES } = require('./catalogController');
-          const userTypes = userTypesDb.length
-            ? userTypesDb
-            : (FALLBACK_USER_TYPES || []);
+          const { mergeUserTypes } = require('./catalogController');
+          const userTypes = mergeUserTypes(userTypesDb);
           return res.json({
             success: true,
             data: designations,

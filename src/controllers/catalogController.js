@@ -55,9 +55,27 @@ const FALLBACK_USER_TYPES = [
   }
 ];
 
+/** Bundled defaults + DB overrides/additions, minus anything admin deleted (hidden). */
+function mergeUserTypes(userTypesDb) {
+  const rows = userTypesDb || [];
+  const byId = new Map(rows.map((u) => [String(u.id), u]));
+  const out = [];
+  for (const fb of FALLBACK_USER_TYPES) {
+    const row = byId.get(String(fb.id));
+    if (row && row.hidden) continue;
+    out.push(row ? { ...fb, ...row } : fb);
+  }
+  for (const row of rows) {
+    if (row.hidden) continue;
+    if (!out.some((u) => String(u.id) === String(row.id))) out.push(row);
+  }
+  return out;
+}
+
 const catalogController = {
   async getFullCatalog(req, res) {
     try {
+      res.set('Cache-Control', 'no-store');
       if (!isConnected()) {
         return res.status(503).json({
           success: false,
@@ -73,14 +91,7 @@ const catalogController = {
 
       // Merge DB overrides onto fallback Who-are-you cards so a single admin
       // photo update never hides the rest of the default profiles.
-      const byId = new Map((userTypesDb || []).map((u) => [String(u.id), u]));
-      const userTypes = FALLBACK_USER_TYPES.map((fb) => {
-        const row = byId.get(String(fb.id));
-        return row ? { ...fb, ...row } : fb;
-      });
-      for (const row of userTypesDb || []) {
-        if (!userTypes.some((u) => String(u.id) === String(row.id))) userTypes.push(row);
-      }
+      const userTypes = mergeUserTypes(userTypesDb);
 
       return res.json({
         success: true,
@@ -254,3 +265,4 @@ const catalogController = {
 
 module.exports = catalogController;
 module.exports.FALLBACK_USER_TYPES = FALLBACK_USER_TYPES;
+module.exports.mergeUserTypes = mergeUserTypes;

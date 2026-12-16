@@ -47,27 +47,35 @@ const pricingService = require('../services/pricingService');
 const POSTER_CANCEL_GRACE_MS = 30 * 60 * 1000;
 const POSTER_LATE_CANCEL_FEE = 50;
 
+/** Shift times are entered in IST; the server may run in UTC, so never use server-local Date parts. */
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+function istYmdFromMs(ms) {
+  const d = new Date(ms + IST_OFFSET_MS);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
+}
+
 function shiftStartMsFromDoc(shift) {
   try {
-    let baseDate = null;
-    if (shift.scheduledFor) {
-      baseDate = new Date(shift.scheduledFor);
+    let ymd = null;
+    const iso = String(shift.shiftDateIso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) {
+      ymd = { y: +iso[1], m: +iso[2], d: +iso[3] };
+    } else if (shift.scheduledFor) {
+      ymd = istYmdFromMs(new Date(shift.scheduledFor).getTime());
     } else if (shift.date) {
       const raw = String(shift.date).trim();
-      const now = new Date();
       if (/^today$/i.test(raw)) {
-        baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        ymd = istYmdFromMs(Date.now());
       } else if (/^tomorrow$/i.test(raw)) {
-        baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        ymd = istYmdFromMs(Date.now() + 24 * 60 * 60 * 1000);
       } else {
-        const parsed = Date.parse(raw);
-        if (!Number.isNaN(parsed)) {
-          const pd = new Date(parsed);
-          baseDate = new Date(pd.getFullYear(), pd.getMonth(), pd.getDate());
-        }
+        const parsed = Date.parse(raw + ' 12:00:00 GMT+0530');
+        const parsed2 = Number.isNaN(parsed) ? Date.parse(raw) : parsed;
+        if (!Number.isNaN(parsed2)) ymd = istYmdFromMs(parsed2);
       }
     }
-    if (!baseDate) return null;
+    if (!ymd) return null;
     const tm = String(shift.startTime || '')
       .trim()
       .match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
@@ -77,13 +85,11 @@ function shiftStartMsFromDoc(shift) {
     const ap = (tm[3] || '').toUpperCase();
     if (ap === 'PM' && hh < 12) hh += 12;
     if (ap === 'AM' && hh === 12) hh = 0;
-    baseDate.setHours(hh, mm, 0, 0);
-    return baseDate.getTime();
+    return Date.UTC(ymd.y, ymd.m - 1, ymd.d, hh, mm, 0, 0) - IST_OFFSET_MS;
   } catch (_) {
     return null;
   }
 }
-
 const END_OTP_TTL_MS = Math.max(
   5 * 60 * 1000,
   Math.min(10 * 60 * 1000, Number(process.env.END_OTP_TTL_MS) || 8 * 60 * 1000)

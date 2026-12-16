@@ -16,7 +16,9 @@ const UserTypeSchema = new mongoose.Schema(
     title: { type: String, required: true },
     desc: { type: String, default: '' },
     photo: { type: String, default: '' },
-    icon: { type: String, default: '' }
+    icon: { type: String, default: '' },
+    /** Admin "deleted" a bundled default card — hide it without it reappearing from fallback */
+    hidden: { type: Boolean, default: false }
   },
   { timestamps: true }
 );
