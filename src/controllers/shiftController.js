@@ -2399,10 +2399,24 @@ const shiftController = {
 
       user.notifications = user.notifications || [];
       user.notifications.unshift({
-        title: `Task confirmed — ${shift.brand || 'Outlet'}`,
-        body: `${shift.role || 'Shift'} · ₹${pay} · fee ₹${fee} (${feePercent}%)${paidFromWallet ? ' paid from wallet' : ' added to pending fees'}`,
+        title: `Task confirmed — you earn ₹${pay}`,
+        body:
+          `${shift.role || 'Shift'} at ${shift.brand || 'the outlet'}. Poster pays ₹${posterPaysAmt} · your earnings ₹${pay}. ` +
+          `The ₹${fee} platform fee is separate — it shows in your Payments and is NOT cut from your earnings.`,
         type: 'shift',
         unread: true,
+        meta: {
+          kind: 'task_confirmed',
+          shiftId: String(shift._id || ''),
+          brand: shift.brand || '',
+          role: shift.role || '',
+          doerPay: pay,
+          posterPays: posterPaysAmt,
+          fee,
+          feePercent,
+          feePaidFromWallet: paidFromWallet > 0,
+          redirect: 'my-shifts'
+        },
         createdAt: new Date()
       });
       if (user.notifications.length > 50) user.notifications = user.notifications.slice(0, 50);
@@ -2451,8 +2465,8 @@ const shiftController = {
       return res.json({
         success: true,
         message: paidFromWallet
-          ? `Task accepted. ₹${fee} (${feePercent}%) fee deducted from wallet.`
-          : `Task accepted. ₹${fee} (${feePercent}%) fee added to pending (pay by ₹${FEE_LIMIT} limit).`,
+          ? `Task accepted. You earn ₹${pay}. ₹${fee} platform fee was paid from your wallet.`
+          : `Task accepted. You earn ₹${pay}. ₹${fee} platform fee is separate and added to your Payments (clear it before ₹${FEE_LIMIT}).`,
         data: {
           shift: shift.toObject ? shift.toObject() : shift,
           acceptedAt: new Date(),
@@ -3151,8 +3165,10 @@ const shiftController = {
 
       // Free cancel until 30 mins before start; after that → ₹50 outstanding (must pay before next post)
       const startMs = shiftStartMsFromDoc(shift);
+      // Only boons that are still open/accepted can incur the fee — never expired, rejected or draft ones
+      const feeApplies = ['LIVE', 'SCHEDULED', 'FILLED'].includes(String(shift.status || '').toUpperCase());
       const lateCancel =
-        startMs != null && startMs - Date.now() < POSTER_CANCEL_GRACE_MS;
+        feeApplies && startMs != null && startMs - Date.now() < POSTER_CANCEL_GRACE_MS;
       let lateFee = 0;
       let posterPenaltyPending = 0;
 
