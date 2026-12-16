@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const { getOrder } = require('./cashfreePg');
+const { autoSettleOutstanding } = require('./outstandingSettle');
 
 const PAID = new Set(['PAID', 'SUCCESS']);
 const TERMINAL_UNPAID = new Set([
@@ -100,6 +101,9 @@ async function creditPaidTopup({ user, orderId, amount }) {
   });
   if (user.notifications.length > 50) user.notifications = user.notifications.slice(0, 50);
 
+  // Wallet now covers the outstanding (negative) balance -> clear it automatically
+  const auto = autoSettleOutstanding(user, 'wallet top-up');
+
   if (pending) {
     pending.status = 'PAID';
     pending.paidAt = new Date();
@@ -121,7 +125,10 @@ async function creditPaidTopup({ user, orderId, amount }) {
     credited: true,
     amount: amt,
     walletBalance: Number(user.walletBalance) || 0,
-    orderId: id
+    orderId: id,
+    autoSettled: auto.settled,
+    taskFeePending: Number(user.taskFeePending) || 0,
+    posterPenaltyPending: Number(user.posterPenaltyPending) || 0
   };
 }
 
@@ -199,7 +206,9 @@ async function verifyAndCreditTopup(orderId, phoneHint) {
       orderId: id,
       credited: !!result.credited,
       alreadyPaid: !!result.alreadyPaid,
-      taskFeePending: Number(user.taskFeePending) || 0
+      autoSettled: Number(result.autoSettled) || 0,
+      taskFeePending: Number(user.taskFeePending) || 0,
+      posterPenaltyPending: Number(user.posterPenaltyPending) || 0
     }
   };
 }

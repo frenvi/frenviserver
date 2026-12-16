@@ -798,7 +798,11 @@ const userDataController = {
           walletBalance: synced.walletBalance,
           credited: synced.credited,
           cancelled: synced.cancelled || [],
-          amount: creditedAmount
+          amount: creditedAmount,
+          autoSettled: (synced.credited || []).reduce(
+            (sum, row) => sum + (Number(row && row.autoSettled) || 0),
+            0
+          )
         }
       });
     } catch (err) {
@@ -1479,7 +1483,7 @@ const userDataController = {
           btn.disabled=false; btn.textContent='Pay now';
           return;
         }
-        window.location.href=${JSON.stringify(thanks + '&paid=1')};
+        window.location.href=${JSON.stringify(thanks)};
       })
       .catch(function(e){
         err.style.display='block';
@@ -1532,31 +1536,35 @@ const userDataController = {
    */
   async sharePayThanks(req, res) {
     const linkId = String(req.query.link_id || req.query.linkId || req.query.order_id || '').trim();
-    const paidFlag = String(req.query.paid || '') === '1';
+    // NOTE: never trust ?paid=1 — a cancelled checkout can land here too. Only a verified
+    // PAID status (our DB row or Cashfree) counts as "Payment received".
+    let paid = false;
+    let cancelled = false;
 
     if (linkId && isConnected()) {
       try {
         const user = await User.findOne({ 'pendingSharePays.linkId': linkId });
         const row = user && (user.pendingSharePays || []).find((r) => r.linkId === linkId);
-        if (row && row.kind === 'order' && isPgConfigured()) {
+        if (row && row.status === 'PAID') {
+          paid = true;
+        } else if (row && row.kind === 'order' && isPgConfigured()) {
           const order = await getOrder(linkId);
-          if (
-            order.success &&
-            ['PAID', 'SUCCESS'].includes(String(order.orderStatus || '').toUpperCase())
-          ) {
+          const st = String((order && order.orderStatus) || '').toUpperCase();
+          if (order.success && ['PAID', 'SUCCESS'].includes(st)) {
             await applySharePaySettlement({
               linkId,
               amountPaid: order.orderAmount || row.amount,
               phoneHint: user.phone,
               sideHint: row.side
             });
+            paid = true;
+          } else if (['EXPIRED', 'CANCELLED', 'CANCELED', 'FAILED', 'TERMINATED'].includes(st)) {
+            cancelled = true;
           }
         } else if (isPgConfigured()) {
           const fetched = await getPaymentLink(linkId);
-          if (
-            fetched.success &&
-            String(fetched.linkStatus || '').toUpperCase() === 'PAID'
-          ) {
+          const st = String((fetched && fetched.linkStatus) || '').toUpperCase();
+          if (fetched.success && st === 'PAID') {
             await applySharePaySettlement({
               linkId,
               amountPaid: fetched.linkAmountPaid || fetched.linkAmount,
@@ -1564,6 +1572,9 @@ const userDataController = {
                 (fetched.raw && fetched.raw.link_notes && fetched.raw.link_notes.phone) ||
                 (user && user.phone)
             });
+            paid = true;
+          } else if (['EXPIRED', 'CANCELLED', 'CANCELED'].includes(st)) {
+            cancelled = true;
           }
         }
       } catch (e) {
@@ -1571,18 +1582,24 @@ const userDataController = {
       }
     }
 
-    const title = paidFlag || linkId ? 'Payment received' : 'Thanks';
-    const body = paidFlag || linkId
-      ? 'Your payment was received. The Frenvi outstanding balance will clear shortly — they can post / accept again.'
-      : 'You can close this page.';
+    const retryUrl = linkId ? `/api/pay/${encodeURIComponent(linkId)}` : 'https://frenvi.co/';
+    const title = paid ? 'Payment received' : cancelled ? 'Payment cancelled' : 'Payment not completed';
+    const accent = paid ? '#16A34A' : '#DC2626';
+    const body = paid
+      ? 'Your payment was received. The Frenvi outstanding balance is cleared — they can post / accept again.'
+      : 'No money was taken and the outstanding balance is unchanged. You can try again whenever you are ready.';
+    const action = paid
+      ? ''
+      : `<p style="margin-top:20px"><a href="${retryUrl}" style="display:inline-block;padding:12px 22px;border-radius:12px;background:#DC2626;color:#fff;font-weight:800;text-decoration:none">Try again</a></p>`;
     return res
       .status(200)
       .type('html')
       .send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Frenvi Pay</title></head>
 <body style="font-family:system-ui,sans-serif;padding:28px;max-width:420px;margin:40px auto;color:#0F172A">
-  <div style="font-size:13px;font-weight:800;color:#16A34A;letter-spacing:1px;text-transform:uppercase">Frenvi Payments</div>
+  <div style="font-size:13px;font-weight:800;color:${accent};letter-spacing:1px;text-transform:uppercase">Frenvi Payments</div>
   <h1 style="font-size:22px;margin:8px 0 12px">${title}</h1>
   <p style="color:#475569;line-height:1.5">${body}</p>
+  ${action}
   <p style="margin-top:24px"><a href="https://frenvi.co/" style="color:#DC2626;font-weight:700">frenvi.co</a></p>
 </body></html>`);
   },
