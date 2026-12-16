@@ -443,7 +443,8 @@ const userDataController = {
       try {
         const done = await Shift.find({ posterPhone: phone, workStatus: 'COMPLETED' })
           .select(
-            'brand role pay posterPays acceptedBy acceptedByName acceptedWorkers completedAt updatedAt ' +
+            'brand role pay posterPays frenviFee feePercent durationHours hours startTime endTime date shiftDateIso ' +
+              'acceptedBy acceptedByName acceptedWorkers completedAt updatedAt ' +
               'paymentMethod paymentStatus posterPaymentStatus posterPaymentMethod posterPaymentConfirmedAt'
           )
           .sort({ completedAt: -1, updatedAt: -1 })
@@ -473,6 +474,12 @@ const userDataController = {
               doerName: w.name || 'Doer',
               doerPhone: w.phone ? w.phone.slice(0, 2) + '******' + w.phone.slice(-2) : '',
               amount,
+              fee: Math.max(0, amount - Math.round(Number(s.pay) || 0)),
+              feePercent: Number(s.feePercent) || 0,
+              hours: Number(s.durationHours || s.hours) || 0,
+              startTime: s.startTime || '',
+              endTime: s.endTime || '',
+              shiftDate: s.date || s.shiftDateIso || '',
               method,
               confirmed,
               at: s.posterPaymentConfirmedAt || s.completedAt || s.updatedAt || null
