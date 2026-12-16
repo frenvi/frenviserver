@@ -437,6 +437,52 @@ const userDataController = {
       const taskFeePending = Number(user.taskFeePending) || 0;
       const posterPenaltyPending = Number(user.posterPenaltyPending) || 0;
       const outstandingDue = taskFeePending + posterPenaltyPending;
+
+      // Poster history: every completed boon → which doer was paid, how much, and how
+      let posterPaid = [];
+      try {
+        const done = await Shift.find({ posterPhone: phone, workStatus: 'COMPLETED' })
+          .select(
+            'brand role pay posterPays acceptedBy acceptedByName acceptedWorkers completedAt updatedAt ' +
+              'paymentMethod paymentStatus posterPaymentStatus posterPaymentMethod posterPaymentConfirmedAt'
+          )
+          .sort({ completedAt: -1, updatedAt: -1 })
+          .limit(60)
+          .lean();
+        done.forEach((s) => {
+          const amount = Math.round(Number(s.posterPays) || Number(s.pay) || 0);
+          const workers = [];
+          const seen = new Set();
+          (Array.isArray(s.acceptedWorkers) ? s.acceptedWorkers : []).forEach((w) => {
+            const p = String((w && w.phone) || '').replace(/\D/g, '').slice(-10);
+            if (p.length === 10 && !seen.has(p)) {
+              seen.add(p);
+              workers.push({ phone: p, name: (w && w.name) || '' });
+            }
+          });
+          const ab = String(s.acceptedBy || '').replace(/\D/g, '').slice(-10);
+          if (ab.length === 10 && !seen.has(ab)) workers.push({ phone: ab, name: s.acceptedByName || '' });
+          if (!workers.length) workers.push({ phone: '', name: s.acceptedByName || '' });
+          const method = s.posterPaymentMethod || s.paymentMethod || '';
+          const confirmed = s.posterPaymentStatus === 'CONFIRMED' || s.paymentStatus === 'CONFIRMED';
+          workers.forEach((w) => {
+            posterPaid.push({
+              shiftId: String(s._id),
+              brand: s.brand || '',
+              role: s.role || '',
+              doerName: w.name || 'Doer',
+              doerPhone: w.phone ? w.phone.slice(0, 2) + '******' + w.phone.slice(-2) : '',
+              amount,
+              method,
+              confirmed,
+              at: s.posterPaymentConfirmedAt || s.completedAt || s.updatedAt || null
+            });
+          });
+        });
+      } catch (e) {
+        console.warn('wallet posterPaid failed:', e && e.message);
+      }
+
       return res.json({
         success: true,
         data: {
@@ -457,6 +503,7 @@ const userDataController = {
           feeLimit: 100,
           feeBlocked: taskFeePending >= 100,
           payouts: recent,
+          posterPaid,
           nextShift: upcoming
             ? {
                 brand: upcoming.brand || '',
