@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Frenvi — Employee & Password Manager</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --red:#dc2626; --red2:#b91c1c; --green:#16a34a; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+    .wrap { max-width:960px; margin:0 auto; padding:24px 16px 48px; }
+    .top { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:20px; }
+    h1 { margin:0; font-size:22px; }
+    .sub { color:var(--muted); font-size:13px; margin-top:4px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin-bottom:18px; box-shadow:0 1px 2px rgba(15,23,42,.04); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
+    label { display:block; font-size:12px; font-weight:700; color:var(--muted); margin-bottom:4px; }
+    input, select { width:100%; height:40px; border:1px solid var(--line); border-radius:10px; padding:0 12px; font-size:14px; background:#fff; color:var(--ink); }
+    button { height:40px; padding:0 16px; border:none; border-radius:10px; font-weight:700; font-size:14px; cursor:pointer; }
+    .btn-primary { background:var(--red); color:#fff; }
+    .btn-primary:hover { background:var(--red2); }
+    .btn-outline { background:#fff; color:var(--ink); border:1px solid var(--line); }
+    .btn-sm { height:32px; padding:0 10px; font-size:12px; border-radius:8px; }
+    .btn-danger { background:#fee2e2; color:#991b1b; }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--line); }
+    th { font-size:12px; text-transform:uppercase; color:var(--muted); letter-spacing:.4px; }
+    .pill { display:inline-block; padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; background:#f1f5f9; }
+    .pill.admin { background:#fee2e2; color:#991b1b; }
+    .pill.marketing { background:#dbeafe; color:#1e40af; }
+    .pill.boarding { background:#dcfce7; color:#166534; }
+    .msg { padding:10px 12px; border-radius:10px; font-size:13px; margin-bottom:12px; display:none; }
+    .msg.ok { display:block; background:#dcfce7; color:#166534; }
+    .msg.err { display:block; background:#fee2e2; color:#991b1b; }
+    .hidden { display:none !important; }
+    .actions { display:flex; gap:6px; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Frenvi — Employee &amp; Password Manager</h1>
+        <div class="sub">Add staff accounts, assign passwords, and manage team access.</div>
+      </div>
+      <button id="btnLogout" class="btn-outline hidden" onclick="logout()">Sign out</button>
+    </div>
+
+    <div id="msgBox" class="msg"></div>
+
+    <!-- Main Admin Login -->
+    <div id="loginCard" class="card">
+      <h2 style="margin:0 0 12px;font-size:17px;">Main Admin Sign In</h2>
+      <div class="grid">
+        <div>
+          <label for="loginUser">Username</label>
+          <input id="loginUser" value="admin" autocomplete="username" />
+        </div>
+        <div>
+          <label for="loginPass">Password</label>
+          <input id="loginPass" type="password" placeholder="Enter admin password" autocomplete="current-password" />
+        </div>
+      </div>
+      <div style="margin-top:14px;">
+        <button class="btn-primary" onclick="doLogin()">Sign In as Main Admin</button>
+      </div>
+    </div>
+
+    <!-- Employee Management -->
+    <div id="appArea" class="hidden">
+      <div class="card">
+        <h2 style="margin:0 0 12px;font-size:17px;">Add New Employee</h2>
+        <div class="grid">
+          <div>
+            <label for="empName">Full Name *</label>
+            <input id="empName" placeholder="e.g. Kiran Kumar" />
+          </div>
+          <div>
+            <label for="empUser">Username *</label>
+            <input id="empUser" placeholder="e.g. kiran" />
+          </div>
+          <div>
+            <label for="empPass">Password * (min 6 chars)</label>
+            <input id="empPass" type="text" placeholder="e.g. Kiran@2026" />
+          </div>
+          <div>
+            <label for="empDept">Department *</label>
+            <select id="empDept">
+              <option value="boarding">Boarding (Evaluator)</option>
+              <option value="marketing">Marketing</option>
+              <option value="admin">Main Admin</option>
+            </select>
+          </div>
+          <div>
+            <label for="empTitle">Job Title</label>
+            <input id="empTitle" placeholder="e.g. Senior Evaluator" />
+          </div>
+          <div>
+            <label for="empEmail">Email</label>
+            <input id="empEmail" placeholder="e.g. kiran@frenvi.com" />
+          </div>
+          <div>
+            <label for="empPhone">Phone (10 digits, optional)</label>
+            <input id="empPhone" placeholder="e.g. 9000000007" maxlength="10" />
+          </div>
+        </div>
+        <div style="margin-top:14px;">
+          <button class="btn-primary" onclick="addEmployee()">+ Add Employee</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <h2 style="margin:0;font-size:17px;">All Staff Accounts</h2>
+          <button class="btn-outline btn-sm" onclick="loadStaff()">Refresh</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Username</th>
+                <th>Department</th>
+                <th>Title</th>
+                <th>Email</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="staffBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = 'frenvi_admin_emp_token';
+    let token = localStorage.getItem(TOKEN_KEY) || '';
+
+    function showMsg(text, ok) {
+      const box = document.getElementById('msgBox');
+      box.textContent = text;
+      box.className = 'msg ' + (ok ? 'ok' : 'err');
+      setTimeout(() => { box.className = 'msg'; }, 5000);
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
+    function setLoggedIn(yes) {
+      document.getElementById('loginCard').classList.toggle('hidden', yes);
+      document.getElementById('appArea').classList.toggle('hidden', !yes);
+      document.getElementById('btnLogout').classList.toggle('hidden', !yes);
+    }
+
+    async function doLogin() {
+      const username = document.getElementById('loginUser').value.trim();
+      const password = document.getElementById('loginPass').value;
+      const res = await fetch('/api/auth/staff-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, department: 'admin' })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        showMsg(json.message || 'Login failed', false);
+        return;
+      }
+      token = json.token;
+      localStorage.setItem(TOKEN_KEY, token);
+      setLoggedIn(true);
+      showMsg('Signed in as ' + (json.user?.name || username), true);
+      loadStaff();
+    }
+
+    function logout() {
+      token = '';
+      localStorage.removeItem(TOKEN_KEY);
+      setLoggedIn(false);
+    }
+
+    async function loadStaff() {
+      const res = await fetch('/api/auth/staff', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      const json = await res.json();
+      if (res.status === 403 || res.status === 401) {
+        logout();
+        showMsg('Session expired. Please sign in again.', false);
+        return;
+      }
+      if (!json.success) {
+        showMsg(json.message || 'Failed to load staff', false);
+        return;
+      }
+      const rows = json.data || [];
+      document.getElementById('staffBody').innerHTML = rows.map((u) => `
+        <tr>
+          <td><strong>${esc(u.avatar || '👤')} ${esc(u.name)}</strong></td>
+          <td><code>${esc(u.username)}</code></td>
+          <td><span class="pill ${esc(u.department)}">${esc(u.department)}</span></td>
+          <td>${esc(u.title)}</td>
+          <td>${esc(u.email)}</td>
+          <td>
+            <div class="actions">
+              <button class="btn-outline btn-sm" onclick="resetPass('${esc(u.username)}')">Set Password</button>
+              ${u.username !== 'admin' ? `<button class="btn-danger btn-sm" onclick="removeEmp('${esc(u.username)}')">Delete</button>` : ''}
+            </div>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function addEmployee() {
+      const payload = {
+        name: document.getElementById('empName').value.trim(),
+        username: document.getElementById('empUser').value.trim(),
+        password: document.getElementById('empPass').value,
+        department: document.getElementById('empDept').value,
+        title: document.getElementById('empTitle').value.trim(),
+        email: document.getElementById('empEmail').value.trim(),
+        phone: document.getElementById('empPhone').value.trim()
+      };
+      const res = await fetch('/api/auth/staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        showMsg(json.message || 'Could not add employee', false);
+        return;
+      }
+      showMsg(`Added ${payload.name} (username: ${payload.username})`, true);
+      ['empName','empUser','empPass','empTitle','empEmail','empPhone'].forEach((id) => {
+        document.getElementById(id).value = '';
+      });
+      loadStaff();
+    }
+
+    async function resetPass(username) {
+      const pw = prompt('Enter new password for "' + username + '" (min 6 characters):');
+      if (!pw) return;
+      const res = await fetch('/api/auth/staff/' + encodeURIComponent(username) + '/password', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ password: pw })
+      });
+      const json = await res.json();
+      showMsg(json.message || (json.success ? 'Password updated' : 'Failed'), !!json.success);
+    }
+
+    async function removeEmp(username) {
+      if (!confirm('Remove employee "' + username + '"?')) return;
+      const res = await fetch('/api/auth/staff/' + encodeURIComponent(username), {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      const json = await res.json();
+      showMsg(json.message || (json.success ? 'Removed' : 'Failed'), !!json.success);
+      loadStaff();
+    }
+
+    if (token) {
+      setLoggedIn(true);
+      loadStaff();
+    }
+  </script>
+</body>
+</html>

@@ -22,7 +22,7 @@ const STAFF_ACCOUNTS = [
     name: 'Arjun Mehta',
     email: 'admin@frenvi.com',
     phone: '9000000001',
-    password: 'admin123',
+    password: 'Frenvi@8790',
     department: 'admin',
     role: 'admin',
     avatar: '👔',

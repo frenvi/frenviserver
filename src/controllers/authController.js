@@ -35,6 +35,22 @@ function signStaffToken(user) {
   );
 }
 
+function verifyAdminFromReq(req) {
+  try {
+    const auth = String((req.headers && req.headers.authorization) || '');
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    if (!token) return null;
+    const jwtSecret = process.env.JWT_SECRET || 'frenvi_secret_2026';
+    const decoded = jwt.verify(token, jwtSecret);
+    if (decoded && (decoded.role === 'admin' || decoded.department === 'admin')) {
+      return decoded;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 function toStaffPayload(user) {
   return {
     id: user._id,
@@ -531,10 +547,28 @@ const authController = {
       marketing: [],
       boarding: []
     };
+    const seen = new Set();
+    const pushMember = (account) => {
+      if (!account || !account.username) return;
+      const uname = String(account.username).toLowerCase();
+      if (seen.has(uname)) return;
+      const dept = grouped[account.department] ? account.department : null;
+      if (!dept) return;
+      seen.add(uname);
+      grouped[dept].push(publicStaff(account));
+    };
 
-    STAFF_ACCOUNTS.forEach((account) => {
-      grouped[account.department].push(publicStaff(account));
-    });
+    STAFF_ACCOUNTS.forEach(pushMember);
+    Object.values(fallbackStaff).forEach(pushMember);
+    if (isConnected()) {
+      try {
+        const dbStaff = await User.find({
+          department: { $in: ['admin', 'marketing', 'boarding'] },
+          username: { $exists: true, $ne: '' }
+        }).lean();
+        dbStaff.forEach(pushMember);
+      } catch (_) {}
+    }
 
     return res.json({
       success: true,
@@ -602,6 +636,160 @@ const authController = {
     } catch (err) {
       console.error('Staff login error:', err);
       return res.status(500).json({ success: false, message: 'Server error during staff login' });
+    }
+  },
+
+  /** Admin-only: list all staff / employees */
+  async listStaff(req, res) {
+    const admin = verifyAdminFromReq(req);
+    if (!admin) return res.status(403).json({ success: false, message: 'Main Admin login required' });
+    try {
+      const byUser = new Map();
+      const add = (u) => {
+        if (!u || !u.username) return;
+        const uname = String(u.username).toLowerCase();
+        byUser.set(uname, {
+          username: uname,
+          name: u.name || uname,
+          email: u.email || '',
+          phone: u.phone || '',
+          department: u.department || 'boarding',
+          role: u.role || u.department || 'boarding',
+          title: u.title || '',
+          avatar: u.avatar || '👤'
+        });
+      };
+      STAFF_ACCOUNTS.forEach(add);
+      Object.values(fallbackStaff).forEach(add);
+      if (isConnected()) {
+        const dbStaff = await User.find({
+          department: { $in: ['admin', 'marketing', 'boarding'] },
+          username: { $exists: true, $ne: '' }
+        }).lean();
+        dbStaff.forEach(add);
+      }
+      return res.json({ success: true, data: Array.from(byUser.values()) });
+    } catch (err) {
+      console.error('listStaff error:', err);
+      return res.status(500).json({ success: false, message: 'Failed to load staff list' });
+    }
+  },
+
+  /** Admin-only: add a new employee and assign their password */
+  async createStaff(req, res) {
+    const admin = verifyAdminFromReq(req);
+    if (!admin) return res.status(403).json({ success: false, message: 'Main Admin login required' });
+    try {
+      const username = String(req.body.username || '').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+      const name = String(req.body.name || '').trim();
+      const email = String(req.body.email || '').trim().toLowerCase();
+      const rawPhone = String(req.body.phone || '').replace(/\D/g, '').slice(-10);
+      const password = String(req.body.password || '');
+      const department = String(req.body.department || 'boarding').trim().toLowerCase();
+      const title = String(req.body.title || '').trim() || 'Team Member';
+      const avatar = String(req.body.avatar || '').trim() || (department === 'admin' ? '👔' : department === 'marketing' ? '📣' : '👤');
+
+      if (!username || username.length < 2) {
+        return res.status(400).json({ success: false, message: 'Username is required (at least 2 letters/numbers)' });
+      }
+      if (!name) {
+        return res.status(400).json({ success: false, message: 'Employee name is required' });
+      }
+      if (!password || password.length < 6) {
+        return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+      }
+      if (!['admin', 'marketing', 'boarding'].includes(department)) {
+        return res.status(400).json({ success: false, message: 'Department must be admin, marketing, or boarding' });
+      }
+
+      const phone = rawPhone.length === 10 ? rawPhone : ('90' + String(Date.now()).slice(-8));
+      const record = {
+        phone,
+        username,
+        email: email || `${username}@frenvi.com`,
+        name,
+        role: department,
+        department,
+        title,
+        avatar,
+        passwordHash: hashPassword(password),
+        assessmentStatus: 'COMPLETED',
+        verified: true
+      };
+
+      if (isConnected()) {
+        const exists = await User.findOne({ username });
+        if (exists) {
+          return res.status(409).json({ success: false, message: `Username "${username}" already exists` });
+        }
+        await User.create(record);
+      } else if (fallbackStaff[username]) {
+        return res.status(409).json({ success: false, message: `Username "${username}" already exists` });
+      }
+
+      fallbackStaff[username] = { ...record, _id: 'staff_' + username };
+      return res.status(201).json({
+        success: true,
+        message: `Employee "${name}" created`,
+        data: publicStaff(record)
+      });
+    } catch (err) {
+      console.error('createStaff error:', err);
+      return res.status(500).json({ success: false, message: err.message || 'Failed to create employee' });
+    }
+  },
+
+  /** Admin-only: change or reset an employee's password */
+  async updateStaffPassword(req, res) {
+    const admin = verifyAdminFromReq(req);
+    if (!admin) return res.status(403).json({ success: false, message: 'Main Admin login required' });
+    try {
+      const username = String(req.params.username || '').trim().toLowerCase();
+      const password = String(req.body.password || '');
+      if (!username || !password || password.length < 6) {
+        return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+      }
+      const newHash = hashPassword(password);
+      let updated = false;
+      if (isConnected()) {
+        const dbUser = await User.findOne({ username });
+        if (dbUser) {
+          dbUser.passwordHash = newHash;
+          await dbUser.save();
+          updated = true;
+        }
+      }
+      if (fallbackStaff[username]) {
+        fallbackStaff[username].passwordHash = newHash;
+        updated = true;
+      }
+      if (!updated) {
+        return res.status(404).json({ success: false, message: `Employee "${username}" not found` });
+      }
+      return res.json({ success: true, message: `Password updated for "${username}"` });
+    } catch (err) {
+      console.error('updateStaffPassword error:', err);
+      return res.status(500).json({ success: false, message: 'Failed to update password' });
+    }
+  },
+
+  /** Admin-only: delete an employee (cannot delete main admin) */
+  async deleteStaff(req, res) {
+    const admin = verifyAdminFromReq(req);
+    if (!admin) return res.status(403).json({ success: false, message: 'Main Admin login required' });
+    try {
+      const username = String(req.params.username || '').trim().toLowerCase();
+      if (!username || username === 'admin') {
+        return res.status(400).json({ success: false, message: 'Cannot delete the main admin account' });
+      }
+      if (isConnected()) {
+        await User.deleteOne({ username, department: { $in: ['admin', 'marketing', 'boarding'] } });
+      }
+      delete fallbackStaff[username];
+      return res.json({ success: true, message: `Employee "${username}" removed` });
+    } catch (err) {
+      console.error('deleteStaff error:', err);
+      return res.status(500).json({ success: false, message: 'Failed to delete employee' });
     }
   }
 };

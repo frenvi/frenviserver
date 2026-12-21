@@ -25,4 +25,10 @@ router.get('/profile', requireAuth, authController.getProfile);
 router.get('/staff-directory', authController.getStaffDirectory);
 router.post('/staff-login', authController.staffLogin);
 
+// Admin-only employee management (add employees, set/reset passwords, remove)
+router.get('/staff', authController.listStaff);
+router.post('/staff', authController.createStaff);
+router.patch('/staff/:username/password', authController.updateStaffPassword);
+router.delete('/staff/:username', authController.deleteStaff);
+
 module.exports = router;
