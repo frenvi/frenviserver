@@ -440,7 +440,16 @@ const userDataController = {
 
       // Poster history: every completed boon → which doer was paid, how much, and how
       let posterPaid = [];
+      let posterPaidLifetime = 0;
       try {
+        const everyDone = await Shift.find({ posterPhone: phone, workStatus: 'COMPLETED' })
+          .select('pay posterPays acceptedWorkers')
+          .lean();
+        everyDone.forEach((s) => {
+          const per = Math.round(Number(s.posterPays) || Number(s.pay) || 0);
+          const n = Math.max(1, Array.isArray(s.acceptedWorkers) ? s.acceptedWorkers.length : 1);
+          posterPaidLifetime += per * n;
+        });
         const done = await Shift.find({ posterPhone: phone, workStatus: 'COMPLETED' })
           .select(
             'brand role pay posterPays frenviFee feePercent durationHours hours startTime endTime date shiftDateIso ' +
@@ -511,6 +520,7 @@ const userDataController = {
           feeBlocked: taskFeePending >= 100,
           payouts: recent,
           posterPaid,
+          posterPaidLifetime,
           nextShift: upcoming
             ? {
                 brand: upcoming.brand || '',
