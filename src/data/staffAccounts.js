@@ -19,7 +19,7 @@ function verifyPassword(password, hash) {
 const STAFF_ACCOUNTS = [
   {
     username: 'admin',
-    name: 'Arjun Mehta',
+    name: 'Shiva Kumar Choula',
     email: 'admin@frenvi.com',
     phone: '9000000001',
     password: 'Frenvi@8790',
