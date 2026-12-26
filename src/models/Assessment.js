@@ -87,6 +87,11 @@ const AssessmentSchema = new mongoose.Schema({
   createdAt: {
     type: Date,
     default: Date.now
+  },
+  /** Reminder offsets already sent: "30", "10", "5" */
+  remindersSent: {
+    type: [String],
+    default: []
   }
 });
 

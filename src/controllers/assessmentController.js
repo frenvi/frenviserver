@@ -614,6 +614,7 @@ const assessmentController = {
           booking.slotId = newSlotId;
           booking.slotTime = newSlotTime;
           booking.status = 'CONFIRMED';
+          booking.remindersSent = [];
           await booking.save();
         }
       } catch (e) {

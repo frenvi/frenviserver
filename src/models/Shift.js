@@ -104,6 +104,8 @@ const ShiftSchema = new mongoose.Schema(
     acceptedBy: { type: String, default: null },
     acceptedByName: { type: String, default: '' },
     acceptedAt: { type: Date, default: null },
+    /** Reminder offsets already sent after accept: "30", "15", "5" */
+    remindersSent: { type: [String], default: [] },
     cancelledByPhones: { type: [String], default: [] },
     /** Doers whose platform fee is charged when the work is COMPLETED (not at acceptance). */
     feeDeferredWorkers: { type: [String], default: [] },

@@ -89,7 +89,8 @@ function notificationToData(notif) {
     boosted: meta.boosted ? 'true' : 'false',
     isNewBoon: meta.isNewBoon ? 'true' : 'false',
     redirect: meta.redirect || '',
-    kind: meta.kind || ''
+    kind: meta.kind || '',
+    reminderKey: meta.reminderKey || ''
   });
 }
 

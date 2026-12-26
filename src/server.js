@@ -9,6 +9,7 @@ const { connectDB, isConnected, getActiveUriLabel } = require('./config/db');
 const { initFirebaseAdmin, isConfigured: isFcmConfigured } = require('./config/firebaseAdmin');
 const { isConfigured: isCloudinaryConfigured, cloudName } = require('./config/cloudinary');
 const shiftController = require('./controllers/shiftController');
+const { startReminderTicker } = require('./services/reminderService');
 
 // Routes
 const authController = require('./controllers/authController');
@@ -237,6 +238,7 @@ async function startServer() {
   await shiftController.seedIfEmpty();
   await pricingService.seedIfEmpty();
   await authController.seedStaffAccounts();
+  startReminderTicker();
 
   server.listen(PORT, '0.0.0.0', () => {
     const adminUrl = String(process.env.ADMIN_PUBLIC_URL || `http://localhost:${PORT}/admin/`).replace(
