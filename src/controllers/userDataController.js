@@ -137,6 +137,7 @@ const userDataController = {
       user.refreshTokenHash = '';
       user.refreshTokenExpiresAt = null;
       user.deviceSessions = [];
+      user.fcmTokens = [];
       user.name = 'Deleted user';
       user.upiId = '';
       user.notifications = [];

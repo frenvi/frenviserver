@@ -6,6 +6,7 @@ const { Server } = require('socket.io');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
 const { connectDB, isConnected, getActiveUriLabel } = require('./config/db');
+const { initFirebaseAdmin, isConfigured: isFcmConfigured } = require('./config/firebaseAdmin');
 const { isConfigured: isCloudinaryConfigured, cloudName } = require('./config/cloudinary');
 const shiftController = require('./controllers/shiftController');
 
@@ -154,7 +155,8 @@ app.get('/api/health', (req, res) => {
     cashfreeBase: isCashfreeConfigured() ? cashfreeBaseUrl() : null,
     aadhaarOtpEnabled: true,
     digilockerEnabled: true,
-    kycMinAge: getMinAge()
+    kycMinAge: getMinAge(),
+    fcmConfigured: isFcmConfigured()
   });
 });
 
@@ -230,6 +232,7 @@ const PORT = process.env.PORT || 5000;
 
 // Connect Database & Start Server
 async function startServer() {
+  initFirebaseAdmin();
   await connectDB();
   await shiftController.seedIfEmpty();
   await pricingService.seedIfEmpty();

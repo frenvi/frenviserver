@@ -257,6 +257,17 @@ const UserSchema = new mongoose.Schema({
     ],
     default: []
   },
+  /** FCM device tokens for instant boon alerts. Multiple devices per user. */
+  fcmTokens: {
+    type: [
+      {
+        token: { type: String, required: true, trim: true },
+        deviceId: { type: String, default: '', trim: true },
+        updatedAt: { type: Date, default: Date.now }
+      }
+    ],
+    default: []
+  },
   createdAt: {
     type: Date,
     default: Date.now

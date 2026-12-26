@@ -3,6 +3,14 @@ const Shift = require('../models/Shift');
 const User = require('../models/User');
 const Report = require('../models/Report');
 const realtimeBus = require('../services/realtimeBus');
+const fcmService = require('../services/fcmService');
+
+function pushFcm(user, notif) {
+  if (!user || !notif) return;
+  fcmService.sendToUser(user, notif).catch((e) => {
+    console.warn('⚠️ [FCM] send failed:', e && e.message);
+  });
+}
 
 function broadcastShiftEvent(shift, eventType, extraPhones = [], refreshGlobal = false) {
   try {
@@ -606,6 +614,7 @@ async function notifyMatchingDoers(shift, opts = {}) {
         }
       });
       await u.save();
+      pushFcm(u, u.notifications && u.notifications[0]);
       notified += 1;
     } catch (e) { /* continue */ }
   }
@@ -2020,6 +2029,7 @@ const shiftController = {
             meta: { shiftId: String(shift._id || ''), redirect: 'responses' }
           });
           await poster.save();
+          pushFcm(poster, poster.notifications && poster.notifications[0]);
         }
       } catch (_) {}
 
@@ -2592,6 +2602,7 @@ const shiftController = {
       });
       if (user.notifications.length > 50) user.notifications = user.notifications.slice(0, 50);
       await user.save();
+      pushFcm(user, user.notifications && user.notifications[0]);
 
       // Notify the poster that somebody accepted their boon (redirects to Responses)
       try {
@@ -2616,6 +2627,7 @@ const shiftController = {
               }
             });
             await poster.save();
+            pushFcm(poster, poster.notifications && poster.notifications[0]);
           }
         }
       } catch (notifyErr) {

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const userDataController = require('../controllers/userDataController');
+const fcmController = require('../controllers/fcmController');
 const { requireAuth } = require('../middleware/auth');
 
 // Cashfree browser return — no JWT (payment redirect)
@@ -21,6 +22,8 @@ router.post('/wallet/share-pay-link', requireAuth, userDataController.createShar
 router.post('/wallet/topup', requireAuth, userDataController.topUpWallet);
 router.post('/wallet/topup/confirm', requireAuth, userDataController.confirmTopUp);
 router.post('/wallet/topup/sync', requireAuth, userDataController.syncTopUps);
+router.post('/fcm-token', requireAuth, fcmController.registerToken);
+router.delete('/fcm-token', requireAuth, fcmController.removeToken);
 router.get('/notifications', requireAuth, userDataController.getNotifications);
 router.post('/notifications/:id/read', requireAuth, userDataController.markNotificationRead);
 router.post('/notifications/clear', requireAuth, userDataController.clearNotifications);
