@@ -24,6 +24,30 @@ function isValidFcmToken(token) {
   return t.length >= 32 && t.length <= 4096 && !/\s/.test(t);
 }
 
+function isVersionConflict(err) {
+  const msg = String((err && err.message) || '');
+  return Boolean(
+    err &&
+      (err.name === 'VersionError' ||
+        err.code === 11000 ||
+        msg.includes('No matching document found'))
+  );
+}
+
+async function saveUserWithRetry(loadAndMutate) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      return await loadAndMutate();
+    } catch (err) {
+      lastErr = err;
+      if (!isVersionConflict(err) || attempt === 5) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 function stringifyData(payload) {
   const out = {};
   Object.keys(payload || {}).forEach((key) => {
@@ -83,27 +107,29 @@ async function registerToken(phone, token, deviceId) {
     err.status = 400;
     throw err;
   }
-  const user = await User.findOne({ phone: p });
-  if (!user) {
-    const err = new Error('User not found');
-    err.status = 404;
-    throw err;
-  }
+  return saveUserWithRetry(async () => {
+    const user = await User.findOne({ phone: p });
+    if (!user) {
+      const err = new Error('User not found');
+      err.status = 404;
+      throw err;
+    }
 
-  const now = new Date();
-  let tokens = Array.isArray(user.fcmTokens) ? user.fcmTokens.map((row) => ({
-    token: String(row.token || ''),
-    deviceId: String(row.deviceId || ''),
-    updatedAt: row.updatedAt || now
-  })) : [];
+    const now = new Date();
+    let tokens = Array.isArray(user.fcmTokens) ? user.fcmTokens.map((row) => ({
+      token: String(row.token || ''),
+      deviceId: String(row.deviceId || ''),
+      updatedAt: row.updatedAt || now
+    })) : [];
 
-  tokens = tokens.filter((row) => row.token && row.token !== t && (!d || row.deviceId !== d));
-  tokens.push({ token: t, deviceId: d, updatedAt: now });
-  tokens.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-  user.fcmTokens = tokens.slice(0, MAX_TOKENS_PER_USER);
-  user.markModified('fcmTokens');
-  await user.save();
-  return { count: user.fcmTokens.length };
+    tokens = tokens.filter((row) => row.token && row.token !== t && (!d || row.deviceId !== d));
+    tokens.push({ token: t, deviceId: d, updatedAt: now });
+    tokens.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+    user.fcmTokens = tokens.slice(0, MAX_TOKENS_PER_USER);
+    user.markModified('fcmTokens');
+    await user.save();
+    return { count: user.fcmTokens.length };
+  });
 }
 
 async function removeToken(phone, token, deviceId) {
@@ -115,17 +141,19 @@ async function removeToken(phone, token, deviceId) {
   }
   const t = String(token || '').trim();
   const d = normalizeDeviceId(deviceId);
-  const user = await User.findOne({ phone: p });
-  if (!user) return { count: 0 };
-  const before = Array.isArray(user.fcmTokens) ? user.fcmTokens.length : 0;
-  user.fcmTokens = (user.fcmTokens || []).filter((row) => {
-    if (t && String(row.token) === t) return false;
-    if (d && String(row.deviceId) === d) return false;
-    return true;
+  return saveUserWithRetry(async () => {
+    const user = await User.findOne({ phone: p });
+    if (!user) return { count: 0 };
+    const before = Array.isArray(user.fcmTokens) ? user.fcmTokens.length : 0;
+    user.fcmTokens = (user.fcmTokens || []).filter((row) => {
+      if (t && String(row.token) === t) return false;
+      if (d && String(row.deviceId) === d) return false;
+      return true;
+    });
+    user.markModified('fcmTokens');
+    await user.save();
+    return { count: user.fcmTokens.length, removed: Math.max(0, before - user.fcmTokens.length) };
   });
-  user.markModified('fcmTokens');
-  await user.save();
-  return { count: user.fcmTokens.length, removed: Math.max(0, before - user.fcmTokens.length) };
 }
 
 async function removeInvalidTokens(phone, badTokens) {
