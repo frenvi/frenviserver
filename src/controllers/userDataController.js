@@ -43,6 +43,62 @@ function monthKey(d) {
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function startOfMonday(now) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  return start;
+}
+
+/** Completed-boon doer pay. Wallet balance and fee ledger rows are not earnings. */
+async function doerEarningsFromCompleted(phone, now) {
+  const done = await Shift.find({
+    workStatus: 'COMPLETED',
+    $or: [{ acceptedBy: phone }, { 'acceptedWorkers.phone': phone }]
+  })
+    .select('pay completedAt updatedAt')
+    .lean();
+
+  const thisMonth = monthKey(now);
+  const startOfWeek = startOfMonday(now);
+  const startOfLastWeek = new Date(startOfWeek);
+  startOfLastWeek.setDate(startOfWeek.getDate() - 7);
+
+  let earnedAllTime = 0;
+  let earnedMonth = 0;
+  let earnedWeek = 0;
+  let earnedLastWeek = 0;
+  let earnedWeekCount = 0;
+  let earnedCount = 0;
+  const earnedWeekByDay = [0, 0, 0, 0, 0, 0, 0];
+
+  (done || []).forEach((s) => {
+    const amt = Math.round(Number(s.pay) || 0);
+    if (!(amt > 0)) return;
+    earnedAllTime += amt;
+    earnedCount += 1;
+    const when = new Date(s.completedAt || s.updatedAt || now);
+    if (monthKey(when) === thisMonth) earnedMonth += amt;
+    if (when >= startOfWeek && when <= now) {
+      earnedWeek += amt;
+      earnedWeekCount += 1;
+      earnedWeekByDay[(when.getDay() + 6) % 7] += amt;
+    } else if (when >= startOfLastWeek && when < startOfWeek) {
+      earnedLastWeek += amt;
+    }
+  });
+
+  return {
+    earnedAllTime,
+    earnedMonth,
+    earnedWeek,
+    earnedLastWeek,
+    earnedWeekCount,
+    earnedWeekByDay,
+    earnedCount
+  };
+}
+
 async function findUser(phone) {
   if (!isConnected()) return null;
   return User.findOne({ phone });
@@ -431,8 +487,23 @@ const userDataController = {
 
       const upcoming = accepted.find((s) => s.status === 'LIVE' || s.status === 'SCHEDULED' || s.status === 'FILLED');
 
+      let earnings = {
+        earnedAllTime: 0,
+        earnedMonth: 0,
+        earnedWeek: 0,
+        earnedLastWeek: 0,
+        earnedWeekCount: 0,
+        earnedWeekByDay: [0, 0, 0, 0, 0, 0, 0],
+        earnedCount: 0
+      };
+      try {
+        earnings = await doerEarningsFromCompleted(phone, now);
+      } catch (earnErr) {
+        console.warn('wallet doer earnings failed:', earnErr && earnErr.message);
+      }
+
       console.log(
-        `💰 [WALLET] phone=${phone} balance=${Number(user.walletBalance) || 0} week=₹${weekTotal} month=₹${monthTotal} shifts=${allCount}`
+        `💰 [WALLET] phone=${phone} balance=${Number(user.walletBalance) || 0} earned=₹${earnings.earnedAllTime} week=₹${weekTotal} month=₹${monthTotal} shifts=${allCount}`
       );
 
       const taskFeePending = Number(user.taskFeePending) || 0;
@@ -512,6 +583,13 @@ const userDataController = {
           weekByDay,
           allTime: allTime || Number(user.walletBalance) || 0,
           allCount,
+          earnedAllTime: earnings.earnedAllTime,
+          earnedMonth: earnings.earnedMonth,
+          earnedWeek: earnings.earnedWeek,
+          earnedLastWeek: earnings.earnedLastWeek,
+          earnedWeekCount: earnings.earnedWeekCount,
+          earnedWeekByDay: earnings.earnedWeekByDay,
+          earnedCount: earnings.earnedCount,
           upiId: user.upiId || '',
           taskFeePending,
           posterPenaltyPending,

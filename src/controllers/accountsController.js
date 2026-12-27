@@ -133,7 +133,7 @@ async function getAccounts(req, res) {
     const shifts = await Shift.find({ status: { $ne: 'DRAFT' } })
       .select(
         'brand role posterPhone posterName pay posterPays frenviFee feePercent workersNeeded status workStatus ' +
-          'acceptedWorkers paymentMethod paymentStatus completedAt cancelledAt cancelledBy createdAt updatedAt acceptedAt'
+          'acceptedWorkers paymentMethod paymentStatus paymentConfirmedAt posterPaymentMethod posterPaymentStatus posterPaymentConfirmedAt completedAt cancelledAt cancelledBy createdAt updatedAt acceptedAt'
       )
       .sort({ createdAt: -1 })
       .limit(5000)
@@ -168,7 +168,11 @@ async function getAccounts(req, res) {
           doerEarned: m.doerPay * slots,
           frenviFee: m.fee * slots,
           method: s.paymentMethod || '',
-          paymentConfirmed: s.paymentStatus === 'CONFIRMED'
+          paymentConfirmed: s.paymentStatus === 'CONFIRMED',
+          doerMethod: s.paymentMethod || '',
+          doerConfirmed: s.paymentStatus === 'CONFIRMED',
+          posterMethod: s.posterPaymentMethod || '',
+          posterConfirmed: s.posterPaymentStatus === 'CONFIRMED'
         };
         completed.push(row);
         if (s.paymentMethod === 'CASH') cashPaid += row.doerEarned;

@@ -3335,6 +3335,12 @@ const shiftController = {
       if (shift.workStatus !== 'COMPLETED') {
         return res.status(400).json({ success: false, message: 'Boon is not completed yet' });
       }
+      if (shift.paymentStatus !== 'CONFIRMED') {
+        return res.status(400).json({
+          success: false,
+          message: 'Wait until the doer marks cash or UPI, then confirm'
+        });
+      }
       if (shift.posterPaymentStatus !== 'CONFIRMED') {
         shift.posterPaymentStatus = 'CONFIRMED';
         shift.posterPaymentMethod = method;
