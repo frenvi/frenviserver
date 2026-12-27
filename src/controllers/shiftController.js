@@ -3478,8 +3478,17 @@ const shiftController = {
       if (shift.status === 'EXPIRED') {
         return res.status(409).json({ success: false, message: 'This boon has already expired' });
       }
-      if (shift.workStatus === 'COMPLETED' || shift.workStatus === 'IN_PROGRESS') {
-        return res.status(400).json({ success: false, message: 'Active or completed boon cannot be deleted' });
+      if (
+        shift.workStatus === 'COMPLETED' ||
+        shift.workStatus === 'IN_PROGRESS' ||
+        shift.workStatus === 'COMPLETION_PENDING' ||
+        shift.workStatus === 'AWAITING_START' ||
+        shift.doerArrivedAt
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'This boon cannot be cancelled after the doer has arrived'
+        });
       }
 
       // Free cancel until 30 mins before start; after that → ₹50 outstanding (must pay before next post)

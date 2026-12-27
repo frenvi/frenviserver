@@ -18,6 +18,7 @@ const {
   syncPendingTopupsForUser
 } = require('../services/walletTopupCredit');
 const { applySharePaySettlement } = require('../services/sharePaySettle');
+const { autoSettleOutstanding } = require('../services/outstandingSettle');
 const { getPublicApiOrigin } = require('../config/cashfree');
 const {
   signAccessToken,
@@ -380,6 +381,11 @@ const userDataController = {
         return res.status(404).json({ success: false, message: 'User not found' });
       }
 
+      const auto = autoSettleOutstanding(user, 'wallet');
+      if (auto.settled > 0) {
+        await user.save();
+      }
+
       const accepted = await Shift.find({
         acceptedBy: phone,
         status: { $in: ['FILLED', 'LIVE', 'SCHEDULED'] }
@@ -635,9 +641,8 @@ const userDataController = {
         return res.status(404).json({ success: false, message: 'User not found' });
       }
 
-      const taskPending = Number(user.taskFeePending) || 0;
-      const posterPending = Number(user.posterPenaltyPending) || 0;
-      const pending = taskPending + posterPending;
+      const pending =
+        (Number(user.taskFeePending) || 0) + (Number(user.posterPenaltyPending) || 0);
       if (pending <= 0) {
         return res.json({
           success: true,
@@ -652,76 +657,42 @@ const userDataController = {
       }
 
       const wallet = Number(user.walletBalance) || 0;
-      if (wallet < pending) {
+      if (wallet <= 0) {
         return res.status(402).json({
           success: false,
           code: 'INSUFFICIENT_WALLET',
-          message: `Add ₹${pending - wallet} to wallet to clear outstanding ₹${pending}`,
+          message: `Add ₹${pending} to wallet to clear outstanding ₹${pending}`,
           data: {
-            taskFeePending: taskPending,
-            posterPenaltyPending: posterPending,
+            taskFeePending: Number(user.taskFeePending) || 0,
+            posterPenaltyPending: Number(user.posterPenaltyPending) || 0,
             outstandingDue: pending,
             walletBalance: wallet,
-            shortfall: pending - wallet
+            shortfall: pending
           }
         });
       }
 
-      user.walletBalance = wallet - pending;
-      user.taskFeePending = 0;
-      user.posterPenaltyPending = 0;
-      user.payouts = user.payouts || [];
-      if (taskPending > 0) {
-        user.payouts.unshift({
-          shiftId: '',
-          brand: 'Frenvi',
-          role: 'Task fee settlement',
-          amount: -taskPending,
-          hours: 0,
-          paidAt: new Date(),
-          note: `Settled pending task fees ₹${taskPending}`,
-          side: 'doer'
-        });
-      }
-      if (posterPending > 0) {
-        user.payouts.unshift({
-          shiftId: '',
-          brand: 'Frenvi',
-          role: 'Late cancellation paid',
-          kind: 'late_cancel_paid',
-          amount: -posterPending,
-          hours: 0,
-          paidAt: new Date(),
-          note: `Cleared late cancellation outstanding ₹${posterPending}`,
-          side: 'poster'
-        });
-      }
-      user.notifications = user.notifications || [];
-      user.notifications.unshift({
-        title: `₹${pending} outstanding paid`,
-        body:
-          posterPending > 0
-            ? 'You can post new boons again.'
-            : 'You can accept new tasks again.',
-        type: 'pay',
-        unread: true,
-        createdAt: new Date()
-      });
+      const auto = autoSettleOutstanding(user, 'pay now');
       await user.save();
 
+      const remainingDue =
+        (Number(user.taskFeePending) || 0) + (Number(user.posterPenaltyPending) || 0);
       console.log(
-        `💳 [FEES] settled phone=${phone} amount=₹${pending} (task=₹${taskPending} poster=₹${posterPending}) wallet=₹${user.walletBalance}`
+        `💳 [FEES] settled phone=${phone} amount=₹${auto.settled} remaining=₹${remainingDue} wallet=₹${user.walletBalance}`
       );
 
       return res.json({
         success: true,
-        message: `Paid ₹${pending} outstanding`,
+        message:
+          remainingDue > 0
+            ? `Paid ₹${auto.settled}. ₹${remainingDue} still outstanding`
+            : `Paid ₹${auto.settled} outstanding`,
         data: {
-          settled: pending,
-          taskFeePending: 0,
-          posterPenaltyPending: 0,
-          outstandingDue: 0,
-          postBlocked: false,
+          settled: auto.settled,
+          taskFeePending: Number(user.taskFeePending) || 0,
+          posterPenaltyPending: Number(user.posterPenaltyPending) || 0,
+          outstandingDue: remainingDue,
+          postBlocked: (Number(user.posterPenaltyPending) || 0) > 0,
           walletBalance: Number(user.walletBalance) || 0,
           feeLimit: 100
         }
